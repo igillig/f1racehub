@@ -43,6 +43,9 @@ import {
   startSignalR,
   stopSignalR,
   isSignalRRunning,
+  isSignalRActive,
+  getFeedLiveness,
+  probeLiveSession,
   getRawSignalRDebug,
 } from "./signalr-client.js";
 import { createStreamBuffer, MAX_DELAY_MS } from "./stream-buffer.js";
@@ -442,50 +445,117 @@ function clearCurrentState() {
   broadcastSSE("reset", {});
 }
 
+async function upgradeToOpenF1Live() {
+  console.log(
+    "[proxy] Watchdog: live session detected — stopping replay, starting MQTT+SignalR",
+  );
+  stopReplay();
+  clearCurrentState();
+
+  const ok = await startMQTT(broadcastSSE, currentState);
+  if (ok) {
+    startSignalR(broadcastSSE, currentState);
+    stopSessionWatchdog();
+  } else {
+    // False positive: session just crossed the 30-min grace window between
+    // the watchdog check and the MQTT connect attempt. Restart replay so
+    // the dashboard isn't left with an empty state.
+    console.log(
+      "[proxy] Watchdog: MQTT found no active session — restarting replay",
+    );
+    startReplaySupervised();
+  }
+}
+
+// Between sessions the probe answers the same thing every 60 s; log a verdict
+// only when it changes.
+let lastProbeReason = "";
+
+/**
+ * Ask the official feed whether a session is on air, and upgrade if it is.
+ *
+ * This is the way out of replay when OpenF1 cannot answer — which is most of
+ * the time that matters, because OpenF1 returns 401 for its entire REST API
+ * *while* a session is live. The feed's own auth (F1_LIVETIMING_TOKEN) is
+ * independent of OpenF1, and SignalR is the live source in production anyway.
+ */
+async function upgradeViaFeedProbe() {
+  const verdict = await probeLiveSession();
+  if (verdict.live !== true) {
+    if (verdict.reason !== lastProbeReason) {
+      console.log(
+        `[proxy] Watchdog: F1 feed reports nothing on air — ${verdict.reason}`,
+      );
+      lastProbeReason = verdict.reason;
+    }
+    return false;
+  }
+
+  lastProbeReason = "";
+  console.log(
+    `[proxy] Watchdog: F1 feed has a session on air (${verdict.reason}) — stopping replay, starting SignalR`,
+  );
+  stopReplay();
+  clearCurrentState();
+  startSignalR(broadcastSSE, currentState);
+
+  // MQTT adds only the historical REST preload (laps, stints, race control) on
+  // top of the live feed, and it is the one call here that can block for
+  // seconds, so it is not awaited: SignalR is already streaming. It is also
+  // expected to fail while OpenF1 is locked — that costs nothing.
+  if (hasMQTTCredentials()) {
+    startMQTT(broadcastSSE, currentState).catch((err) =>
+      console.warn(
+        `[proxy] Watchdog: MQTT preload failed (${err.message}) — SignalR is live regardless`,
+      ),
+    );
+  }
+
+  stopSessionWatchdog();
+  return true;
+}
+
 async function tryUpgradeToLive() {
-  if (isMQTTRunning() || isLivePollingRunning()) {
+  if (aLiveSourceIsUp()) {
     stopSessionWatchdog();
     return;
   }
 
   try {
     if (hasMQTTCredentials()) {
-      // Strictly `true`: an unknown answer (OpenF1 down, 401, rate limited)
-      // used to read as "live" and tore down a perfectly good replay, leaving
-      // the dashboard empty until someone redeployed.
+      // Tri-state, and all three answers mean something different here. An
+      // unknown used to read as "live" and tore down a perfectly good replay,
+      // leaving the dashboard empty until someone redeployed; then it read as
+      // "not live", which is how the proxy sat in replay through an entire
+      // live session. It is neither — it is a question for the feed.
       const sessionLive = await checkActiveSession();
-      if (sessionLive !== true) return;
+      if (sessionLive === true) {
+        await upgradeToOpenF1Live();
+        return;
+      }
+      // `false` is a real answer — nothing is on air, stay in the demo.
+      if (sessionLive === false) return;
+      // `null` is not. OpenF1 locks its REST with 401 for the whole duration of
+      // a live session, so "I can't tell" is what it says exactly when a
+      // session starts. Asking only OpenF1 left the proxy in replay for an
+      // entire session (Las Vegas FP2 2026) until someone restarted it.
+      await upgradeViaFeedProbe();
+      return;
+    }
 
+    // No MQTT credentials. The F1 feed is the live source in production, so ask
+    // it first; live-polling is just the credential-free fallback.
+    if (process.env.F1_LIVETIMING_TOKEN && (await upgradeViaFeedProbe())) return;
+
+    // live-polling checks for an active session internally
+    const ok = await startLivePolling(broadcastSSE, currentState);
+    if (ok) {
       console.log(
-        "[proxy] Watchdog: live session detected — stopping replay, starting MQTT+SignalR",
+        "[proxy] Watchdog: live session detected — stopping replay, starting live-polling",
       );
       stopReplay();
       clearCurrentState();
-
-      const ok = await startMQTT(broadcastSSE, currentState);
-      if (ok) {
-        startSignalR(broadcastSSE, currentState);
-        stopSessionWatchdog();
-      } else {
-        // False positive: session just crossed the 30-min grace window between
-        // the watchdog check and the MQTT connect attempt. Restart replay so
-        // the dashboard isn't left with an empty state.
-        console.log(
-          "[proxy] Watchdog: MQTT found no active session — restarting replay",
-        );
-        startReplaySupervised();
-      }
-    } else {
-      // No MQTT credentials — try live-polling (it checks for active session internally)
-      const ok = await startLivePolling(broadcastSSE, currentState);
-      if (ok) {
-        console.log(
-          "[proxy] Watchdog: live session detected — stopping replay, starting live-polling",
-        );
-        stopReplay();
-        clearCurrentState();
-        stopSessionWatchdog();
-      }
+      stopSessionWatchdog();
     }
   } catch (err) {
     console.error("[proxy] Watchdog check error:", err.message);
@@ -502,13 +572,22 @@ const REPLAY_RETRY_BASE_MS = 30_000;
 const REPLAY_RETRY_MAX_MS = 5 * 60_000;
 let replayRetryTimer = null;
 
+function aLiveSourceIsUp() {
+  return isMQTTRunning() || isLivePollingRunning() || isSignalRActive();
+}
+
 async function startReplaySupervised(attempt = 0) {
   if (replayRetryTimer) {
     clearTimeout(replayRetryTimer);
     replayRetryTimer = null;
   }
+  // A pending retry outlives the reason it was scheduled: the watchdog may have
+  // gone live in the meantime, and starting the demo on top of a live session
+  // would broadcast last weekend's race over it.
+  if (aLiveSourceIsUp()) return;
+
   const ok = await startReplay(broadcastSSE, currentState);
-  if (ok || isMQTTRunning() || isLivePollingRunning()) return;
+  if (ok || aLiveSourceIsUp()) return;
 
   const delay = Math.min(
     REPLAY_RETRY_BASE_MS * 2 ** attempt,
@@ -529,27 +608,49 @@ async function startReplaySupervised(attempt = 0) {
 // answers `null` when OpenF1 cannot be reached, the startup path connects on
 // that maybe, and the watchdog stops itself as soon as MQTT is up — so a wrong
 // guess used to park the proxy in mqtt-live forever: no frames, no demo
-// banner, and a redeploy the only way out. If nothing has gone out for a while
-// and no session is confirmed on air, go back to replay and let the watchdog
-// upgrade again when a session really starts.
+// banner, and a redeploy the only way out. If no session is on air, go back to
+// replay and let the watchdog upgrade again when one really starts.
+//
+// Two independent exits. The feed's own verdict is the fast one: it names the
+// session it is serving and whether that session is over, within seconds of
+// connecting, which is how the proxy gets out of a between-sessions
+// `signalr-live` with nothing to show. Silence is the slow one, for sources
+// that say nothing at all — a dead MQTT connection, a SignalR client retrying
+// forever on an expired token.
 
 const LIVE_IDLE_LIMIT_MS = 5 * 60_000;
 const LIVE_IDLE_CHECK_MS = 60_000;
 
 async function checkLiveSourceIdle() {
-  if (!isMQTTRunning() && !isLivePollingRunning()) return;
+  // SignalR counts as a live source — it is *the* live source in production,
+  // and leaving it out of this check is what let a dead feed sit in
+  // `signalr-live` with no data and no demo banner until someone redeployed.
+  if (!aLiveSourceIsUp()) return;
 
+  const feed = getFeedLiveness();
   const idleMs = Date.now() - lastBroadcastAt;
-  if (idleMs < LIVE_IDLE_LIMIT_MS) return;
+  const silent = idleMs >= LIVE_IDLE_LIMIT_MS;
+  // Only the feed's own "finished/archived" acts immediately. A session merely
+  // past its scheduled end is not over: a long red flag outruns the schedule
+  // and is still worth watching.
+  if (!feed.over && !silent) return;
 
-  // A confirmed live session means this is a quiet moment (red flag, a gap
-  // between runs in Practice), not a dead source. `null` is not a confirmation.
+  // A session the feed confirms is on air means this is a quiet moment (red
+  // flag, a gap between runs in Practice), not a dead source. Asked first: it
+  // is in-memory, and it stays right while OpenF1 is locked out with 401.
+  if (feed.live === true) return;
+
+  // `null` is not a confirmation either — only a literal `true` holds the
+  // source up. OpenF1 counts the 30 min after `date_end` as active, which is
+  // what keeps a just-finished session (final classification, last radios) on
+  // screen instead of cutting to the demo at the chequered flag.
   const sessionLive = await checkActiveSession();
   if (sessionLive === true) return;
 
   console.warn(
-    `[proxy] Live source silent for ${Math.round(idleMs / 1000)}s and no ` +
-      `active session confirmed — falling back to replay`,
+    `[proxy] Falling back to replay — ${
+      feed.over ? feed.reason : `live source silent for ${Math.round(idleMs / 1000)}s`
+    }, no active session confirmed`,
   );
   stopMQTT();
   stopSignalR();
@@ -725,6 +826,10 @@ const handleRequest = async (req, res) => {
       signalrRunning: isSignalRRunning(),
       locationSource: currentState.locationSource ?? "none",
       watchdogRunning: sessionWatchdog !== null,
+      // What the official feed says is on air, and why. This is the answer the
+      // watchdog and the idle supervisor act on, so it is the first thing to
+      // look at when the proxy is in the wrong mode.
+      feedSession: getFeedLiveness(),
       // Seconds since any source last produced a frame. Climbing past 300 in a
       // live mode is what the idle supervisor acts on.
       lastDataAgeSec: Math.round((Date.now() - lastBroadcastAt) / 1000),

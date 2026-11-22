@@ -539,7 +539,15 @@ function processDriverList(data) {
  */
 let f1SessionPath = "";
 
+// What the feed itself says is on air, kept raw so the liveness check below can
+// reason about it. `currentState.session` is not enough: it deliberately hides
+// `date_end` until 30 min after the session, which is exactly the signal needed
+// here. SessionInfo deltas are partial, so they get merged, not replaced.
+let lastSessionInfo = null;
+let lastSessionStatus = "";
+
 function processSessionInfo(data) {
+  if (data) lastSessionInfo = { ...(lastSessionInfo || {}), ...data };
   if (!currentStateRef || !data) return;
   const meeting = data.Meeting || {};
   const circuit = meeting.Circuit || {};
@@ -574,6 +582,112 @@ function processSessionInfo(data) {
 
   if (data.Path) f1SessionPath = data.Path;
   if (broadcastFn) broadcastFn("update", currentStateRef);
+}
+
+// ── Is a session actually on air? ────────────────────────────────────────────
+// The proxy used to answer this with OpenF1's REST only, which is the one API
+// that returns 401 for everything *while* a session is live — so the honest
+// answer was "unknown" exactly when it mattered. The official feed knows, and
+// it is the live source anyway.
+//
+// SessionData.StatusSeries carries the session's own status; SessionInfo
+// carries the scheduled window in circuit-local time plus the offset to UTC.
+
+// "Aborted" is a red flag — suspended, but very much on air.
+const FEED_STATUS_LIVE = new Set(["Started", "Aborted", "Suspended"]);
+// Deliberately NOT "Finished" or "Inactive": verified against Las Vegas
+// Qualifying 2026, where the status goes Started → Finished → Inactive →
+// Started again at every segment break. Only "Finalised" (and ArchiveStatus
+// "Complete") mean the session itself is done.
+const FEED_STATUS_OVER = new Set(["Finalised"]);
+// The feed publishes the upcoming session before its scheduled start; being
+// connected a few minutes early is what makes lights-out look instant.
+const FEED_PRE_SESSION_MS = 5 * 60_000;
+const FEED_POST_SESSION_MS = 30 * 60_000;
+
+/** "-08:00:00" → -28_800_000. Returns 0 for anything unparseable. */
+function offsetToMs(offset) {
+  const m = typeof offset === "string" && offset.match(/^(-)?(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return 0;
+  const magnitude = (+m[2] * 3600 + +m[3] * 60 + (+m[4] || 0)) * 1000;
+  return m[1] ? -magnitude : magnitude;
+}
+
+/** SessionInfo dates are circuit-local and zone-less: UTC = local - GmtOffset. */
+function feedDateToMs(naive, offsetMs) {
+  if (!naive) return null;
+  const ms = Date.parse(/[Z+]|-\d\d:\d\d$/.test(naive) ? naive : `${naive}Z`);
+  return Number.isFinite(ms) ? ms - offsetMs : null;
+}
+
+/**
+ * Newest SessionStatus in a SessionData payload. Snapshots deliver
+ * StatusSeries as an array; deltas as an object keyed by index.
+ */
+function latestSessionStatus(data) {
+  const series = data?.StatusSeries;
+  if (!series) return "";
+  const entries = Array.isArray(series) ? series : Object.values(series);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const status = entries[i]?.SessionStatus;
+    if (status) return status;
+  }
+  return "";
+}
+
+function processSessionData(data) {
+  const status = latestSessionStatus(data);
+  if (status) lastSessionStatus = status;
+}
+
+/**
+ * Tri-state, like checkActiveSession(): true / false / null when the feed did
+ * not say enough to tell.
+ *
+ * Order matters. "Finalised"/archived is the only unambiguous end-of-session
+ * marker, and the feed keeps serving the last session's SessionInfo for hours
+ * after it, so it wins outright. Otherwise the scheduled window decides — a
+ * stale "Started" from a session that ended hours ago must not read as live —
+ * and inside the window the status is what knows about a session that went
+ * green early or is sitting under a red flag.
+ */
+function decideFeedLiveness(info = lastSessionInfo, seriesStatus = lastSessionStatus) {
+  if (!info) return { live: null, over: false, reason: "no SessionInfo from the feed" };
+
+  const offsetMs = offsetToMs(info.GmtOffset);
+  const startMs = feedDateToMs(info.StartDate, offsetMs);
+  const endMs = feedDateToMs(info.EndDate, offsetMs);
+  const now = Date.now();
+  const name = info.Name || info.Type || "session";
+  // SessionInfo.SessionStatus is session-level; StatusSeries also tracks
+  // segment boundaries, so it is only ever trusted to say "live".
+  const status = info.SessionStatus || "";
+
+  // `over` is the only *authoritative* end marker: F1 finalises a session when
+  // it is really done, so it is safe to act on immediately. A session merely
+  // outside its scheduled window is not — a red flag can push a race well past
+  // its planned end, and it is still on air.
+  const archived = info.ArchiveStatus?.Status === "Complete";
+  if (FEED_STATUS_OVER.has(status) || archived) {
+    return {
+      live: false,
+      over: true,
+      reason: `${name} is over (${archived ? "archived" : `status=${status}`})`,
+    };
+  }
+
+  const inWindow =
+    startMs !== null && endMs !== null
+      ? now >= startMs - FEED_PRE_SESSION_MS && now <= endMs + FEED_POST_SESSION_MS
+      : null;
+
+  if (inWindow === false)
+    return { live: false, over: false, reason: `${name} outside its scheduled window` };
+  if (FEED_STATUS_LIVE.has(status) || FEED_STATUS_LIVE.has(seriesStatus))
+    return { live: true, over: false, reason: `${name} status=${status || seriesStatus}` };
+  if (inWindow === true)
+    return { live: true, over: false, reason: `${name} inside its scheduled window` };
+  return { live: null, over: false, reason: `${name} has no usable window or status` };
 }
 
 /**
@@ -895,8 +1009,10 @@ function handleFeedMessage(topic, data, isSnapshot = false) {
   else if (topic === "RaceControlMessages") processRaceControlMessages(data);
   else if (topic === "Position.z")      processPosition(data);
   else if (topic === "CarData.z")       processCarData(data);
-  // SessionData (status series Started/Ends) remains recorded-only: the
-  // frontend derives liveness from session.date_end, which SessionInfo covers.
+  // SessionData stays out of the SSE state (the frontend derives liveness from
+  // session.date_end, which SessionInfo covers), but its status series is what
+  // getFeedLiveness() reads to tell a quiet live session from a dead feed.
+  else if (topic === "SessionData")     processSessionData(data);
 }
 
 // ── Connection ───────────────────────────────────────────────────────────────
@@ -915,11 +1031,104 @@ function extractSubscriptionToken(accessToken) {
   }
 }
 
+/**
+ * Everything the feed needs to authenticate, derived from F1_LIVETIMING_TOKEN.
+ * Returns null when there is no token at all. Shared by the live client and by
+ * the one-shot liveness probe.
+ */
+function buildAuthContext({ log = false } = {}) {
+  const token = process.env.F1_LIVETIMING_TOKEN;
+  if (!token) return null;
+
+  // The nested subscription token unlocks the gated .z topics; present it as
+  // a Bearer header. The outer access_token in the query only covers the
+  // public topics. No subscription token = Access/free tier → Position.z and
+  // CarData.z get subscribed but deliver 0 messages.
+  const subscriptionToken = extractSubscriptionToken(token);
+  if (log && subscriptionToken) {
+    console.log(
+      "[signalr] Subscription token found — sending Bearer for gated topics (Position.z/CarData.z)",
+    );
+  } else if (log) {
+    console.warn(
+      "[signalr] No subscription token in F1_LIVETIMING_TOKEN — Position.z/CarData.z will deliver 0 messages",
+    );
+  }
+
+  return {
+    authQS: `authToken=${encodeURIComponent(token)}`,
+    subscriptionToken,
+    headers: {
+      ...COMMON_HEADERS,
+      ...(subscriptionToken
+        ? { Authorization: `Bearer ${subscriptionToken}` }
+        : {}),
+    },
+  };
+}
+
+/**
+ * Step 1 of the handshake: negotiate (POST). Returns a connectionToken AND sets
+ * AWSALB sticky cookies. The WebSocket MUST send those cookies back, or the load
+ * balancer routes it to a different backend that doesn't know our
+ * connectionToken → 404.
+ *
+ * `{ status: 401 }` means the token is missing/expired; the caller decides
+ * whether to back off (live client) or give up (probe).
+ */
+async function negotiateConnection(auth) {
+  const negRes = await fetch(`${NEGOTIATE_URL}&${auth.authQS}`, {
+    method: "POST",
+    headers: auth.headers,
+  });
+  if (negRes.status === 401) return { status: 401 };
+  if (!negRes.ok) throw new Error(`Negotiate failed: ${negRes.status}`);
+
+  const neg = await negRes.json();
+  const connToken = neg.connectionToken;
+  if (!connToken) throw new Error("No connectionToken in negotiate response");
+
+  const setCookies = negRes.headers.getSetCookie
+    ? negRes.headers.getSetCookie()
+    : [negRes.headers.get("set-cookie")].filter(Boolean);
+
+  return {
+    status: 200,
+    connToken,
+    stickyCookie: setCookies.map((c) => c.split(";")[0]).join("; "),
+  };
+}
+
+/**
+ * Step 2: the WebSocket URL. SignalR's JWT auth for the WebSocket transport
+ * reads the token from the `access_token` query param, so the nested
+ * subscription token (which unlocks Position.z / CarData.z) goes there too.
+ */
+function buildWsUrl(auth, connToken) {
+  const subQS = auth.subscriptionToken
+    ? `&access_token=${encodeURIComponent(auth.subscriptionToken)}`
+    : "";
+  return `${WS_BASE}?id=${encodeURIComponent(connToken)}&${auth.authQS}${subQS}`;
+}
+
+/** SignalR Core handshake + Subscribe, the first two frames of any connection. */
+function sendHandshake(socket, topics) {
+  socket.send(JSON.stringify({ protocol: "json", version: 1 }) + RS);
+  socket.send(
+    JSON.stringify({
+      type: 1,
+      invocationId: "0",
+      target: "Subscribe",
+      arguments: [topics],
+    }) + RS,
+  );
+}
+
 async function connect() {
   if (!isRunning) return;
 
-  const token = process.env.F1_LIVETIMING_TOKEN;
-  if (!token) {
+  const auth = buildAuthContext({ log: true });
+  if (!auth) {
     // No token → nothing to connect to (the classic endpoint is dead). Don't
     // reconnect-spam; the dashboard falls back to MQTT and shows the degraded
     // banner until a token is provided.
@@ -930,37 +1139,8 @@ async function connect() {
   }
 
   try {
-    const authQS = `authToken=${encodeURIComponent(token)}`;
-
-    // The nested subscription token unlocks the gated .z topics; present it as
-    // a Bearer header. The outer access_token in the query only covers the
-    // public topics. No subscription token = Access/free tier → Position.z and
-    // CarData.z get subscribed but deliver 0 messages.
-    const subscriptionToken = extractSubscriptionToken(token);
-    if (subscriptionToken) {
-      console.log(
-        "[signalr] Subscription token found — sending Bearer for gated topics (Position.z/CarData.z)",
-      );
-    } else {
-      console.warn(
-        "[signalr] No subscription token in F1_LIVETIMING_TOKEN — Position.z/CarData.z will deliver 0 messages",
-      );
-    }
-    const authHeaders = {
-      ...COMMON_HEADERS,
-      ...(subscriptionToken
-        ? { Authorization: `Bearer ${subscriptionToken}` }
-        : {}),
-    };
-
-    // Step 1: Negotiate (POST). Returns a connectionToken AND sets AWSALB sticky
-    // cookies. The WebSocket MUST send those cookies back, or the load balancer
-    // routes it to a different backend that doesn't know our connectionToken → 404.
-    const negRes = await fetch(`${NEGOTIATE_URL}&${authQS}`, {
-      method: "POST",
-      headers: authHeaders,
-    });
-    if (negRes.status === 401) {
+    const neg = await negotiateConnection(auth);
+    if (neg.status === 401) {
       // Token missing/expired. Manual refresh required — back off long instead
       // of hammering every 5s.
       console.error(
@@ -969,42 +1149,14 @@ async function connect() {
       if (isRunning) scheduleReconnect(300000);
       return;
     }
-    if (!negRes.ok) throw new Error(`Negotiate failed: ${negRes.status}`);
 
-    const neg = await negRes.json();
-    const connToken = neg.connectionToken;
-    if (!connToken) throw new Error("No connectionToken in negotiate response");
-
-    const setCookies = negRes.headers.getSetCookie
-      ? negRes.headers.getSetCookie()
-      : [negRes.headers.get("set-cookie")].filter(Boolean);
-    const stickyCookie = setCookies.map((c) => c.split(";")[0]).join("; ");
-
-    // Step 2: Open WebSocket with the sticky cookie + auth token + Bearer
-    // subscription token (unlocks Position.z / CarData.z). SignalR's JWT auth
-    // for the WebSocket transport reads the token from the `access_token` query
-    // param, so we also pass the nested subscription token there.
-    const subQS = subscriptionToken
-      ? `&access_token=${encodeURIComponent(subscriptionToken)}`
-      : "";
-    const wsUrl = `${WS_BASE}?id=${encodeURIComponent(connToken)}&${authQS}${subQS}`;
-    ws = new WebSocket(wsUrl, {
-      headers: { ...authHeaders, Cookie: stickyCookie },
+    ws = new WebSocket(buildWsUrl(auth, neg.connToken), {
+      headers: { ...auth.headers, Cookie: neg.stickyCookie },
     });
 
     ws.on("open", () => {
-      // SignalR Core handshake must be the very first frame.
-      ws.send(JSON.stringify({ protocol: "json", version: 1 }) + RS);
-
-      // Subscribe to the streaming topics (hub method "Subscribe").
-      ws.send(
-        JSON.stringify({
-          type: 1,
-          invocationId: "0",
-          target: "Subscribe",
-          arguments: [SUBSCRIBE_TOPICS],
-        }) + RS,
-      );
+      // Handshake must be the very first frame, then Subscribe.
+      sendHandshake(ws, SUBSCRIBE_TOPICS);
 
       console.log("[signalr] Connected to F1 live timing (SignalR Core)");
 
@@ -1129,6 +1281,10 @@ export function stopSignalR() {
   tyreCompoundSeen = false;
   clearPendingPositionFrames();
   f1SessionPath = "";
+  // A stopped client knows nothing. Keeping the last SessionInfo would let a
+  // still-open scheduled window vouch for a source that is no longer there.
+  lastSessionInfo = null;
+  lastSessionStatus = "";
   if (currentStateRef) currentStateRef.locationSignalRTs = null;
   broadcastFn = null;
   currentStateRef = null;
@@ -1139,4 +1295,144 @@ export function stopSignalR() {
  */
 export function isSignalRRunning() {
   return isRunning && ws !== null && ws.readyState === WebSocket.OPEN;
+}
+
+/**
+ * True while the client is *meant* to be connected — including the gaps where
+ * it is retrying with backoff (a dropped socket, an expired token). The idle
+ * supervisor gates on this rather than on isSignalRRunning(): a client stuck
+ * retrying forever is precisely the case that needs rescuing into replay, and
+ * it has no open socket to be seen by.
+ */
+export function isSignalRActive() {
+  return isRunning;
+}
+
+/**
+ * What the running client last heard about the session on air. Tri-state
+ * `live`: the idle supervisor uses it to tell a quiet live session (red flag,
+ * a gap between practice runs) from a feed that has gone dead, without opening
+ * a second connection.
+ */
+export function getFeedLiveness() {
+  return decideFeedLiveness();
+}
+
+// Only SessionInfo/SessionData matter for the verdict; the rest are there
+// because a session on air keeps pushing them, which is the fallback evidence
+// when SessionInfo never arrives.
+const PROBE_TOPICS = [
+  "SessionInfo",
+  "SessionData",
+  "TrackStatus",
+  "ExtrapolatedClock",
+  "TimingData",
+];
+
+/**
+ * One-shot, read-only question to the official feed: is a session on air right
+ * now? Opens its own short-lived connection, reads the subscribe snapshot and
+ * closes — it never touches currentState and never broadcasts, so it is safe to
+ * call while replay owns the dashboard.
+ *
+ * This is the way out of replay when OpenF1's REST answers 401 (which it does
+ * for its entire API *during* a live session). Tri-state `live`, same contract
+ * as checkActiveSession().
+ */
+export async function probeLiveSession({ timeoutMs = 15_000 } = {}) {
+  // The live client already holds a connection; its own state is the better
+  // answer and a second socket would be pointless.
+  if (isRunning) return { ...decideFeedLiveness(), source: "live-client" };
+
+  const auth = buildAuthContext();
+  if (!auth) return { live: null, reason: "no F1_LIVETIMING_TOKEN", source: "probe" };
+
+  let neg;
+  try {
+    neg = await negotiateConnection(auth);
+  } catch (err) {
+    return { live: null, reason: `negotiate failed (${err.message})`, source: "probe" };
+  }
+  if (neg.status === 401) {
+    return {
+      live: null,
+      reason: "negotiate 401 — F1_LIVETIMING_TOKEN expired or invalid",
+      source: "probe",
+    };
+  }
+
+  return new Promise((resolve) => {
+    let socket;
+    try {
+      socket = new WebSocket(buildWsUrl(auth, neg.connToken), {
+        headers: { ...auth.headers, Cookie: neg.stickyCookie },
+      });
+    } catch (err) {
+      resolve({ live: null, reason: `probe socket failed (${err.message})`, source: "probe" });
+      return;
+    }
+
+    let info = null;
+    let status = "";
+    let deltas = 0;
+    let settled = false;
+
+    const finish = (fallbackReason) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.removeAllListeners();
+      try {
+        socket.close();
+      } catch {
+        /* already gone */
+      }
+      const verdict = decideFeedLiveness(info, status);
+      // No SessionInfo at all, yet timing frames keep coming: something is
+      // running out there, and standing still in replay would be worse.
+      if (verdict.live === null && deltas >= 3) {
+        resolve({
+          live: true,
+          reason: `${deltas} live frames without SessionInfo`,
+          deltas,
+          source: "probe",
+        });
+        return;
+      }
+      resolve({ ...verdict, reason: verdict.reason || fallbackReason, deltas, source: "probe" });
+    };
+
+    const timer = setTimeout(() => finish("probe timed out"), timeoutMs);
+    timer.unref?.();
+
+    socket.on("open", () => sendHandshake(socket, PROBE_TOPICS));
+
+    socket.on("message", (raw) => {
+      for (const part of raw.toString().split(RS)) {
+        if (!part) continue;
+        let msg;
+        try {
+          msg = JSON.parse(part);
+        } catch {
+          continue;
+        }
+        if (msg.type === 3 && msg.result && typeof msg.result === "object") {
+          // Subscribe completion = full snapshot of every topic.
+          if (msg.result.SessionInfo) info = { ...(info || {}), ...msg.result.SessionInfo };
+          status = latestSessionStatus(msg.result.SessionData) || status;
+        } else if (msg.type === 1 && Array.isArray(msg.arguments)) {
+          const [topic, data] = msg.arguments;
+          if (topic === "SessionInfo" && data) info = { ...(info || {}), ...data };
+          else if (topic === "SessionData") status = latestSessionStatus(data) || status;
+          else deltas++;
+        }
+      }
+      // Answer as soon as the snapshot is conclusive instead of waiting out the
+      // timeout — the watchdog is holding a replay the viewer is staring at.
+      if (info && decideFeedLiveness(info, status).live !== null) finish("");
+    });
+
+    socket.on("error", (err) => finish(`probe socket error (${err.message})`));
+    socket.on("close", () => finish("feed closed the probe connection"));
+  });
 }

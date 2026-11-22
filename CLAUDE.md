@@ -93,7 +93,25 @@ ayuda si hay sesión en vivo.
 
 **`mqtt-client.js` y `live-polling.js` son código dormido**, no borrado: siguen alcanzables por `PROXY_MODE=mqtt` / `live-polling`, y `auto` los elige solo si hay credenciales de OpenF1. Sin `OPENF1_USERNAME`/`PASSWORD`, `auto` arranca SignalR directo.
 
-**⚠️ Hueco conocido en modo signalr-only:** ni el watchdog (`tryUpgradeToLive`) ni el supervisor de idle (`checkLiveSourceIdle`) contemplan SignalR — ambos chequean solo `isMQTTRunning()` / `isLivePollingRunning()`. Y `startSignalR()` reconecta con backoff pero nunca cae a replay. Consecuencia: entre sesiones el proxy puede quedar en `mode: "signalr-live"` sin datos y **sin banner de demo**. Si se toca esta zona, es lo primero a arreglar.
+**El feed se pregunta a sí mismo si hay sesión.** `probeLiveSession()`
+(signalr-client.js) abre una conexión corta, lee el snapshot del Subscribe y
+cierra: no toca `currentState` ni emite nada, así que se puede llamar mientras
+el replay está al aire. Es la única salida de replay que funciona durante una
+sesión, porque **OpenF1 contesta 401 en toda su REST justamente mientras hay
+sesión en vivo** y `checkActiveSession()` devuelve `null` precisamente cuando
+empieza una. El veredicto (`getFeedLiveness()`, también expuesto en `/health`
+como `feedSession`) sale de `SessionInfo` + `SessionData`:
+
+- `SessionStatus: "Finalised"` o `ArchiveStatus.Status: "Complete"` → terminada,
+  y es lo único que se trata como fin **autoritativo** (acción inmediata).
+- Si no, manda la ventana programada (`StartDate`/`EndDate` son hora local del
+  circuito, hay que restarle `GmtOffset`), con 5 min antes y 30 min después.
+  Un `Started` viejo que quedó colgado no alcanza para decir "en vivo".
+- Dentro de la ventana manda el status, que es lo que sabe de una sesión que
+  arrancó antes o está bajo bandera roja (`Aborted` = en vivo).
+- **`"Finished"` NO es fin de sesión**: en clasificación el status va
+  Started → Finished → Inactive → Started en cada corte de segmento
+  (verificado contra Las Vegas Qualifying 2026).
 
 ## Dev Setup
 
@@ -177,11 +195,45 @@ sesión previa, y `currentState.team_radio` sobrevive al cambio de sesión.
 `session.date_start - 10 min` y corre en cada push de radio; el hook del
 frontend filtra igual, porque una pestaña abierta cruza el cambio de sesión.
 
-**Session watchdog**: when the proxy falls back to replay, a watchdog timer fires every 60s and calls `checkActiveSession()`. As soon as a live session appears in the OpenF1 API (typically at session start), the watchdog stops replay, clears state, and starts MQTT+SignalR automatically. This prevents the common failure where the proxy starts during a break between sessions and stays in replay for the entire next session.
+**Session watchdog**: when the proxy falls back to replay, a watchdog timer fires every 60s and asks whether a session is on air — first `checkActiveSession()` (OpenF1), and when that cannot tell, the official feed itself. As soon as one is, the watchdog stops replay, clears state and starts the live source automatically. This prevents the common failure where the proxy starts during a break between sessions and stays in replay for the entire next session.
 
-`checkActiveSession()` is **tri-state**: `true`, `false`, or `null` when it could not tell (OpenF1 answers 401 for its whole REST API during a live session, and rate limits look the same). The watchdog only leaves replay on a literal `true` — an unknown used to count as "live", so a single failed check tore down a working replay.
+`checkActiveSession()` es **tri-state**: `true`, `false`, o `null` cuando no
+pudo saber (OpenF1 contesta 401 en toda su REST durante una sesión en vivo, y
+un rate limit se ve igual). Los tres significan algo distinto en el watchdog:
+`true` → MQTT+SignalR; `false` → no hay nada al aire, se queda el demo; `null`
+→ **se le pregunta al feed oficial** (`probeLiveSession()`, ver arriba) y se
+sube a SignalR si hay sesión, con MQTT disparado en paralelo y sin `await`
+(solo aporta la precarga histórica por REST, que de todos modos falla mientras
+OpenF1 está bloqueado).
 
-**Live-source idle supervisor**: `startMQTT()` still connects on an unknown session check, so a wrong guess could park the proxy in `mqtt-live` with no data, no demo banner and the watchdog already stopped — only a redeploy got it out. Every 60s, if a live source is running, nothing has been broadcast for 5 min (`lastDataAgeSec` in `/health`) and no session is confirmed on air, the proxy stops the live source, falls back to replay and restarts the watchdog. A confirmed live session means a quiet moment (red flag, a gap between practice runs), never a fallback.
+Tratar el `null` como "no" es lo que dejó al proxy en replay durante toda la
+FP2 de Las Vegas 2026: el único oráculo para salir de replay era la API que se
+bloquea justo durante las sesiones. Reiniciar los contenedores lo arreglaba
+porque el arranque es asimétrico — `startMQTT()` **conecta igual** con un
+chequeo `null` (mqtt-client.js) y además levanta SignalR.
+
+**Live-source idle supervisor**: un source puede estar "corriendo" y no
+entregar nada. Cada 60s, si hay un source vivo, se vuelve a replay por dos
+caminos distintos:
+
+- **Rápido**: el feed dice que su sesión terminó (`feedSession.over`). Llega a
+  los segundos de conectar, y es lo que saca al proxy de un `signalr-live`
+  entre sesiones sin datos y sin banner de demo.
+- **Lento**: 5 min sin broadcastear nada (`lastDataAgeSec` en `/health`), para
+  los que no dicen nada — un MQTT muerto, un SignalR reintentando para siempre
+  con el token vencido.
+
+En los dos casos se retiene el source si el feed confirma sesión al aire (un
+momento tranquilo: bandera roja, hueco entre tandas de práctica) o si OpenF1
+contesta `true` — sus 30 min de gracia después de `date_end` son los que dejan
+la clasificación final y las últimas radios en pantalla en vez de cortar al
+demo en la bandera a cuadros.
+
+**SignalR cuenta como live source** en los tres supervisores
+(`aLiveSourceIsUp()` mira intención, no socket abierto, así que un cliente
+reintentando también se rescata), y un retry pendiente de
+`startReplaySupervised()` se cancela si mientras tanto se fue a vivo — si no,
+el demo arrancaba encima de la sesión en curso.
 
 **Replay is supervised**: every `startReplay()` call in `server.js` goes through `startReplaySupervised()`, which retries with backoff (30s → 5 min) — a failed start used to leave the dashboard with nothing and no retry. In `replay.js`, each poll cycle is wrapped in try/catch: one throw used to kill the recursive `setTimeout` chain for good, freezing the demo mid-session and never reaching the end-of-data check that loops it back.
 
