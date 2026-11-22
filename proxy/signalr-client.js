@@ -144,6 +144,19 @@ function parseTimeDiff(value) {
   if (value == null) return null;
   const s = String(value).trim();
   if (!s) return null; // leader: TimeDiffToFastest is empty
+  // Race: the leader's GapToLeader AND IntervalToPositionAhead both carry the
+  // lap counter ("LAP 13"), not a gap. Verified on Las Vegas 2026 (P1 sends
+  // gap="LAP 13", int="LAP 13"). Without this the leader's gap column showed
+  // the lap number.
+  if (/^lap\s*\d+$/i.test(s)) return null;
+  // Lapped cars: the race feed writes "1 L" / "2 L"; normalise to the "+N LAP"
+  // shape the frontend already parses (formatGap passes strings through and the
+  // race sort keys off "LAP"). Quali sends "+1 LAP" / "LAPPED" already.
+  const lapsDown = s.match(/^(\d+)\s*L$/i);
+  if (lapsDown) {
+    const n = parseInt(lapsDown[1], 10);
+    return `+${n} LAP${n > 1 ? "S" : ""}`;
+  }
   if (/lap/i.test(s)) return s; // "+1 LAP" / "LAPPED" — keep as string
   const num = parseFloat(s.replace(/^\+/, ""));
   return Number.isFinite(num) && num > 0 ? num : null;
@@ -235,15 +248,32 @@ function processTimingData(data, isSnapshot = false) {
       }
     }
 
-    // Gap to leader (TimeDiffToFastest) and interval to the car ahead
-    // (TimeDiffToPositionAhead). SignalR is the authoritative live source for
-    // both — OpenF1 MQTT only fires intervals on change and is ~4s behind.
+    // Gap to leader and interval to the car ahead. SignalR is the authoritative
+    // live source for both — OpenF1 MQTT only fires intervals on change and is
+    // ~4s behind.
+    //
+    // ⚠️ The feed uses DIFFERENT field names per session type, and only the
+    // Practice/Quali pair was handled here — so a Race showed no gaps and no
+    // intervals at all (verified live at Las Vegas 2026):
+    //   Practice/Quali: TimeDiffToFastest / TimeDiffToPositionAhead (strings)
+    //   Race/Sprint:    GapToLeader (string) / IntervalToPositionAhead
+    //                   ({ Value, Catching } — deltas may carry only Catching)
     if (driverData.TimeDiffToFastest !== undefined) {
       entry.gap_to_leader = parseTimeDiff(driverData.TimeDiffToFastest);
       changed = true;
     }
     if (driverData.TimeDiffToPositionAhead !== undefined) {
       entry.interval = parseTimeDiff(driverData.TimeDiffToPositionAhead);
+      changed = true;
+    }
+    if (driverData.GapToLeader !== undefined) {
+      entry.gap_to_leader = parseTimeDiff(driverData.GapToLeader);
+      changed = true;
+    }
+    // Only Value carries the gap; an incremental { Catching: true } must not
+    // wipe the interval.
+    if (driverData.IntervalToPositionAhead?.Value !== undefined) {
+      entry.interval = parseTimeDiff(driverData.IntervalToPositionAhead.Value);
       changed = true;
     }
 

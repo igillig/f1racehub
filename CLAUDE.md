@@ -53,6 +53,15 @@ The proxy normalizes all sources into a single SSE stream. The frontend never ta
 - `User-Agent: BestHTTP` (el del cliente oficial).
 - `Position.z` y `CarData.z` están **gated por entitlement**: necesitan el subscription token interno del JWT enviado como `Authorization: Bearer`, y una cuenta **F1 TV Pro** (Access no alcanza). Sin eso el feed conecta igual y esos dos topics entregan 0 mensajes.
 - `negotiate` 401 = token vencido → backoff de 5 min.
+- **Los gaps cambian de nombre según el tipo de sesión.** `TimingData` manda
+  `TimeDiffToFastest` / `TimeDiffToPositionAhead` (strings) en Practice y
+  Qualifying, pero en **Race/Sprint** manda `GapToLeader` (string) e
+  `IntervalToPositionAhead` (`{ Value, Catching }` — un delta puede traer solo
+  `Catching`, y pisar el interval con eso lo borraba). Hay que leer los cuatro.
+  Dos trampas más, verificadas en Las Vegas 2026: el líder manda
+  `gap = int = "LAP 13"` (el contador de vueltas, no un gap → `null`), y los
+  doblados mandan `"1 L"`, que `parseFloat` leía como 1 segundo → se normaliza a
+  `"+1 LAP"`.
 - **Los timestamps vienen sin zona** (`2026-11-08T17:27:34`, sin `Z`) y tanto
   Node como el browser los leen como hora **local**: en UTC-3 cada mensaje de
   race control quedaba 3 h en el futuro, siempre más nuevo que la última radio
