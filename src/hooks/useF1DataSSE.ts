@@ -207,7 +207,13 @@ export function useF1DataSSE({
   const driverListRef = useRef<
     Record<
       string,
-      { name: string; team: string; code: string; teamColor: string }
+      {
+        name: string;
+        team: string;
+        code: string;
+        teamColor: string;
+        headshotUrl: string;
+      }
     >
   >({});
 
@@ -262,6 +268,7 @@ export function useF1DataSSE({
               team: d.team_name || null,
               code: d.name_acronym || num,
               teamColor: d.team_colour ? `#${d.team_colour}` : "",
+              headshotUrl: d.headshot_url || "",
             };
           }
         });
@@ -534,6 +541,7 @@ export function useF1DataSSE({
             team: apiInfo?.team || "Unknown",
             code: apiInfo?.code || num,
             teamColor: apiInfo?.teamColor || "",
+            headshotUrl: apiInfo?.headshotUrl || "",
           };
 
           // Tire info comes from timing entry directly
@@ -628,6 +636,7 @@ export function useF1DataSSE({
             name: driverInfo.name,
             team: driverInfo.team,
             teamColor: driverInfo.teamColor || existing?.teamColor,
+            headshotUrl: driverInfo.headshotUrl || existing?.headshotUrl,
             gap:
               entry.gap_to_leader !== undefined
                 ? formatGap(entry.gap_to_leader)

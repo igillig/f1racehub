@@ -45,6 +45,24 @@ const RS = "\x1e";
 // TrackStatus and ExtrapolatedClock as fast overrides (OpenF1 MQTT doesn't provide these live).
 // DriverList because OpenF1 delivers team_name/team_colour as null during live
 // sessions (backfilled only after the session ends).
+/**
+ * Subscribed and archived to SQLite, never processed. Their Subscribe snapshot
+ * is archived too (unlike the processed topics): for several of them the
+ * snapshot is most of the content (ChampionshipPrediction, TopThree).
+ */
+const RECORD_ONLY_TOPICS = [
+  "PitStopSeries",          // per-stop pit lane / stationary time, live
+  "PitLaneTimeCollection",  // pit lane time per driver
+  "TyreStintSeries",        // stints in a tidier shape than TimingAppData
+  "LapSeries",              // position lap by lap
+  "TopThree",               // podium banner data
+  "DriverRaceInfo",         // race gaps / overtakes
+  "OvertakeSeries",         // overtakes
+  "ChampionshipPrediction", // projected standings during the race
+  "Heartbeat",              // feed keep-alive
+];
+const RECORD_ONLY = new Set(RECORD_ONLY_TOPICS);
+
 const SUBSCRIBE_TOPICS = [
   // Already processed live
   "TimingData",
@@ -63,6 +81,10 @@ const SUBSCRIBE_TOPICS = [
   "SessionInfo",         // session metadata
   "SessionData",         // session status series (Started/Ends/etc.)
   "TeamRadio",           // audio URLs
+  // Recorded only, to see what each one actually delivers on /signalrcore
+  // before building on it (names from FastF1 / undercutf1, not yet verified
+  // against our token).
+  ...RECORD_ONLY_TOPICS,
 ];
 
 const COMMON_HEADERS = {
@@ -533,6 +555,7 @@ function processDriverList(data) {
       full_name: null,
       team_name: null,
       team_colour: null,
+      headshot_url: null,
     };
 
     const merged = {
@@ -541,6 +564,9 @@ function processDriverList(data) {
       full_name: info.FullName ?? existing.full_name,
       team_name: info.TeamName ?? existing.team_name,
       team_colour: info.TeamColour ?? existing.team_colour,
+      // Official headshot on the F1 media CDN: the map falls back to it when
+      // there is no local /drivers/<TLA>.png (rookies, reserve drivers).
+      headshot_url: info.HeadshotUrl ?? existing.headshot_url ?? null,
     };
 
     if (
@@ -548,6 +574,7 @@ function processDriverList(data) {
       merged.full_name !== existing.full_name ||
       merged.team_name !== existing.team_name ||
       merged.team_colour !== existing.team_colour ||
+      merged.headshot_url !== existing.headshot_url ||
       !currentStateRef.drivers[num]
     ) {
       currentStateRef.drivers[num] = merged;
@@ -1037,7 +1064,7 @@ function persistMessage(topic, data) {
 function handleFeedMessage(topic, data, isSnapshot = false) {
   recordRawSignalR(topic, data);
   // Archive every incremental message to SQLite (non-blocking, best-effort)
-  if (!isSnapshot) persistMessage(topic, data);
+  if (!isSnapshot || RECORD_ONLY.has(topic)) persistMessage(topic, data);
 
   if (topic === "TimingData")           processTimingData(data, isSnapshot);
   else if (topic === "TimingStats")     processTimingStats(data);

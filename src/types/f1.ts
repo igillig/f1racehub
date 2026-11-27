@@ -5,6 +5,7 @@ export interface Driver {
   name: string;
   team: string;
   teamColor?: string; // Color from F1 API
+  headshotUrl?: string;
   gap: string;
   interval: string;
   lastLap: string;
@@ -160,6 +161,8 @@ export interface OpenF1Driver {
   full_name: string;
   team_name: string;
   team_colour: string;
+  /** SignalR DriverList.HeadshotUrl / OpenF1 headshot_url. */
+  headshot_url?: string | null;
 }
 
 export interface OpenF1TimingEntry {

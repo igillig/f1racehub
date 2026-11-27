@@ -1478,7 +1478,15 @@ export default function TrackMap({
             const teamColor =
               driver.teamColor || TEAM_COLORS[driver.team] || "#666666";
             const isHovered = driver.driverNumber === hoveredDriverNumber;
-            const hasPhoto = !failedPhotos.has(driver.code);
+            // Local /drivers/<TLA>.png first (curated crops), then the
+            // official headshot from the feed, then the TLA in text.
+            const localFailed = failedPhotos.has(driver.code);
+            const photoHref = !localFailed
+              ? `/drivers/${driver.code}.png`
+              : driver.headshotUrl && !failedPhotos.has(driver.headshotUrl)
+                ? driver.headshotUrl
+                : null;
+            const hasPhoto = photoHref !== null;
 
             return (
               <g
@@ -1514,7 +1522,8 @@ export default function TrackMap({
                   <circle r={818} cy={-1400} fill="white" />
                   {hasPhoto ? (
                     <image
-                      href={`/drivers/${driver.code}.png`}
+                      key={photoHref}
+                      href={photoHref}
                       x={-818}
                       y={-2218}
                       width={1636}
@@ -1524,7 +1533,7 @@ export default function TrackMap({
                       onError={() =>
                         setFailedPhotos((prev) => {
                           const s = new Set(prev);
-                          s.add(driver.code);
+                          s.add(localFailed ? photoHref : driver.code);
                           return s;
                         })
                       }

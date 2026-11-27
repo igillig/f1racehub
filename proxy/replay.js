@@ -466,6 +466,7 @@ function buildInitialState(session, drivers, startingGrid) {
       full_name: driver.full_name,
       team_name: driver.team_name,
       team_colour: driver.team_colour || "FFFFFF",
+      headshot_url: driver.headshot_url || null,
     };
     const entry = ensureTimingEntry(state, num);
     entry.position = startingGrid[num] || Object.keys(state.drivers).length;
