@@ -21,5 +21,5 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return children;
+  return <div className="dashboard-density contents">{children}</div>;
 }
