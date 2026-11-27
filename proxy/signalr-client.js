@@ -583,7 +583,20 @@ function processSessionInfo(data) {
   const circuit = meeting.Circuit || {};
   const country = meeting.Country || {};
 
-  const endDate = data.EndDate ? new Date(data.EndDate) : null;
+  // StartDate/EndDate are circuit-local and zone-less ("2026-11-27T20:00:00"
+  // is 20:00 in Lusail = 17:00Z). Read raw, Node and the browser both take
+  // them as the MACHINE's local time: in UTC-3 that put the Lusail FP2 start
+  // at 23:00Z, pruneStaleRadios cut everything before 22:50Z, and every clip
+  // of the session vanished as it arrived. The offset can come in an earlier
+  // partial SessionInfo, hence the merged copy.
+  const offsetMs = offsetToMs(lastSessionInfo?.GmtOffset);
+  const toIso = (naive) => {
+    const ms = feedDateToMs(naive, offsetMs);
+    return ms == null ? null : new Date(ms).toISOString();
+  };
+  const startIso = toIso(lastSessionInfo?.StartDate);
+  const endIso = toIso(lastSessionInfo?.EndDate);
+  const endDate = endIso ? new Date(endIso) : null;
   // Same guard as OpenF1 handleSession: only expose date_end once the session is
   // truly over (>30 min past), otherwise a premature EndDate would flip isLive
   // to false mid-session and dump every car to the pit lane.
@@ -604,8 +617,8 @@ function processSessionInfo(data) {
     circuit_short_name: circuit.ShortName || meeting.Location,
     country_name: country.Name,
     country_code: country.Code,
-    date_start: data.StartDate,
-    date_end: endIsPast ? data.EndDate : null,
+    date_start: startIso,
+    date_end: endIsPast ? endIso : null,
     location: meeting.Location,
     meeting_name: meeting.Name || meeting.Location,
   };
