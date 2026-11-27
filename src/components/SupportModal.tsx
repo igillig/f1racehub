@@ -27,11 +27,17 @@ export default function SupportModal({ renderTrigger }: SupportModalProps) {
       {renderTrigger ? (
         renderTrigger(() => setOpen(true))
       ) : (
+        // A tinted pill rather than a bare word: it is the one action in the
+        // footer we want noticed, but it sits under a live dashboard, so no
+        // looping animation competing with the timing board.
         <button
           onClick={() => setOpen(true)}
-          className="text-pink-400 hover:text-pink-300 transition-colors text-sm font-bold"
+          className="group inline-flex items-center gap-1 rounded-full border border-pink-500/40 bg-pink-500/15 px-2.5 py-0.5 text-xs font-bold text-pink-300 transition-colors hover:border-pink-400/70 hover:bg-pink-500/25 hover:text-pink-200 hover:shadow-[0_0_12px_rgba(236,72,153,0.35)]"
         >
-          ♥ {t("footer.support")}
+          <span className="text-pink-400 transition-transform group-hover:scale-125">
+            ♥
+          </span>
+          {t("footer.support")}
         </button>
       )}
 
@@ -100,7 +106,9 @@ export default function SupportModal({ renderTrigger }: SupportModalProps) {
                   onClick={() => setMpExpanded((v) => !v)}
                   className="w-full flex items-center gap-3 px-4 py-3 hover:bg-zinc-700 transition-colors"
                 >
-                  <span className="text-xl shrink-0">💙</span>
+                  <span className="w-5 h-5 flex items-center justify-center rounded bg-[#009ee3] text-white text-[9px] font-black tracking-tighter shrink-0">
+                    MP
+                  </span>
                   <div className="flex-1 text-left">
                     <div className="text-white text-sm font-semibold">MercadoPago</div>
                   </div>

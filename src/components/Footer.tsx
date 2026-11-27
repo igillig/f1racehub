@@ -5,6 +5,25 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import SupportModal from "./SupportModal";
 import ContactModal from "./ContactModal";
 
+/** LinkedIn "in" mark, so the author credit reads as a profile link. */
+function LinkedInGlyph() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={12}
+      height={12}
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect width="24" height="24" rx="4" fill="#0A66C2" />
+      <path
+        fill="#fff"
+        d="M7.1 9.6h-2.6V19h2.6V9.6ZM5.8 5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm13.7 8.6c0-2.6-1.4-4.2-3.6-4.2-1.3 0-2.2.7-2.6 1.4V9.6h-2.5V19h2.6v-4.9c0-1.3.5-2.2 1.7-2.2 1.1 0 1.6.8 1.6 2.2V19h2.8v-5.4Z"
+      />
+    </svg>
+  );
+}
+
 export default function Footer() {
   const { t } = useLanguage();
 
@@ -15,8 +34,12 @@ export default function Footer() {
           {t("footer.madeWith")} <span className="text-red-500">♥</span> by{" "}
           <a
             href="https://www.linkedin.com/in/ivangillig/"
-            className="text-blue-400 hover:underline"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="LinkedIn"
+            className="inline-flex items-center gap-1 text-blue-400 hover:underline"
           >
+            <LinkedInGlyph />
             Ivan Gillig
           </a>
           <span className="text-zinc-700">•</span>
