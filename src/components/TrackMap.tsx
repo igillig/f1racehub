@@ -182,40 +182,79 @@ const backdropColour = (level: number) => {
   return `rgb(${channel(0)}, ${channel(1)}, ${channel(2)})`;
 };
 
-const CARBON_ROWS = ["HHVV", "VHHV", "VVHH", "HVVH"];
+/**
+ * 2/2 twill carbon, after the reference the user picked: every tow floats over
+ * two cells, so the weave reads as short bricks — lighter horizontal ones and
+ * darker vertical ones — stepping diagonally. Each float is drawn as one
+ * merged rectangle with a 1px dark seam around it, and carries 1px fibre lines
+ * along its own direction for the fine grain of the real thing.
+ *
+ * All coordinates are whole CSS px: fractional ones smeared at non-integer DPR.
+ */
+const CARBON_CELL = 6;
+const CARBON_TILE_PX = CARBON_CELL * 4;
+
+const carbonFloats = (): string[] => {
+  const S = CARBON_CELL;
+  const T = CARBON_TILE_PX;
+  const out: string[] = [];
+  // Drawn at every wrap offset so floats that cross the tile edge continue
+  // seamlessly on the other side; the SVG viewport clips the rest.
+  const wraps = [-T, 0, T];
+  for (let i = 0; i < 4; i++) {
+    // Row i: horizontal float starting at column i.
+    // Column i: vertical float starting at row (i + 1) % 4.
+    const hx = i * S;
+    const hy = i * S;
+    const vx = i * S;
+    const vy = ((i + 1) % 4) * S;
+    for (const dx of wraps) {
+      for (const dy of wraps) {
+        out.push(
+          `<rect x="${hx + dx}" y="${hy + dy}" width="${2 * S - 1}" height="${S - 1}" fill="url(#h)"/>`,
+          `<rect x="${hx + dx}" y="${hy + dy}" width="${2 * S - 1}" height="${S - 1}" fill="url(#fh)"/>`,
+          `<rect x="${vx + dx}" y="${vy + dy}" width="${S - 1}" height="${2 * S - 1}" fill="url(#v)"/>`,
+          `<rect x="${vx + dx}" y="${vy + dy}" width="${S - 1}" height="${2 * S - 1}" fill="url(#fv)"/>`,
+        );
+      }
+    }
+  }
+  return out;
+};
+
 const CARBON_TILE = [
-  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">',
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${CARBON_TILE_PX}" height="${CARBON_TILE_PX}" shape-rendering="crispEdges">`,
   "<defs>",
-  '<linearGradient id="v" x1="0" y1="0" x2="1" y2="0">',
-  '<stop offset="0" stop-color="#111"/><stop offset=".25" stop-color="#222"/>',
-  '<stop offset=".5" stop-color="#2e2e2e"/><stop offset=".75" stop-color="#1c1c1c"/>',
-  '<stop offset="1" stop-color="#0d0d0d"/></linearGradient>',
+  // Tow shading across its width: dark edges, lit middle.
   '<linearGradient id="h" x1="0" y1="0" x2="0" y2="1">',
-  '<stop offset="0" stop-color="#141414"/><stop offset=".3" stop-color="#383838"/>',
-  '<stop offset=".5" stop-color="#4d4d4d"/><stop offset=".7" stop-color="#2a2a2a"/>',
-  '<stop offset="1" stop-color="#0f0f0f"/></linearGradient>',
+  '<stop offset="0" stop-color="#1a1a1d"/><stop offset=".45" stop-color="#2a2a2e"/>',
+  '<stop offset="1" stop-color="#161619"/></linearGradient>',
+  '<linearGradient id="v" x1="0" y1="0" x2="1" y2="0">',
+  '<stop offset="0" stop-color="#0f0f11"/><stop offset=".5" stop-color="#18181b"/>',
+  '<stop offset="1" stop-color="#0e0e10"/></linearGradient>',
+  // Fibre grain: a faint 1px line every 2px, along the tow.
+  '<pattern id="fh" width="2" height="2" patternUnits="userSpaceOnUse">',
+  '<rect width="2" height="1" fill="#fff" fill-opacity=".035"/></pattern>',
+  '<pattern id="fv" width="2" height="2" patternUnits="userSpaceOnUse">',
+  '<rect width="1" height="2" fill="#fff" fill-opacity=".025"/></pattern>',
   "</defs>",
-  '<rect width="16" height="16" fill="#0a0a0a"/>',
-  ...CARBON_ROWS.flatMap((row, r) =>
-    row.split("").map(
-      (dir, c) =>
-        `<rect x="${c * 4 + 0.3}" y="${r * 4 + 0.3}" width="3.4" height="3.4" rx=".5" fill="url(#${dir.toLowerCase()})"/>`,
-    ),
-  ),
-  '<path d="M0 1.5H16M0 5.5H16M0 9.5H16M0 13.5H16" stroke="#fff" stroke-opacity=".04" stroke-width=".4"/>',
-  '<path d="M1.5 0V16M5.5 0V16M9.5 0V16M13.5 0V16" stroke="#000" stroke-opacity=".25" stroke-width=".4"/>',
+  `<rect width="${CARBON_TILE_PX}" height="${CARBON_TILE_PX}" fill="#08080a"/>`,
+  ...carbonFloats(),
   "</svg>",
 ].join("");
 
 const SPORT_LAYERS = [
-  // Satin sheen across the whole panel (the user's "brilloSatinado").
+  // Soft vignette, so the edges fall away and the track sits in light.
+  "radial-gradient(ellipse 100% 90% at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.4) 100%)",
+  // Satin sheen across the whole panel (from the user's first carbon SVG):
+  // lit top-left, a second soft reflection past the middle, dark bottom-right.
   "linear-gradient(135deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0) 45%, rgba(255,255,255,0.05) 70%, rgba(0,0,0,0.35) 100%)",
   `url("data:image/svg+xml,${encodeURIComponent(CARBON_TILE)}")`,
 ].join(", ");
 
-const SPORT_SIZES = "100% 100%, 16px 16px";
-const SPORT_POSITIONS = "0 0, 0 0";
-const SPORT_REPEAT = "no-repeat, repeat";
+const SPORT_SIZES = `100% 100%, 100% 100%, ${CARBON_TILE_PX}px ${CARBON_TILE_PX}px`;
+const SPORT_POSITIONS = "0 0, 0 0, 0 0";
+const SPORT_REPEAT = "no-repeat, no-repeat, repeat";
 
 /**
  * The isometric view lifts the panel off near-black so the flank and the cast
