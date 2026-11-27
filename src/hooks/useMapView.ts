@@ -21,7 +21,21 @@ export interface MapView {
   /** 0–100: how far the panel behind the map is lifted off near-black, so the
    *  slab flank and cast shadow have something to darken against. */
   backdrop: number;
+  /** Backdrop painted behind the circuit. "plain" is the flat colour the map
+   *  always had; "sport" is the broadcast-graphics backdrop (slashes, red
+   *  glow, dot grid). Unlike the sliders above it applies to the top-down view
+   *  as well. A stored "carbon" from an earlier build fails the sanitiser and
+   *  falls back to the default. */
+  texture: MapTexture;
+  /** Light casing around the asphalt and white numbered pills on the corners,
+   *  the way the official circuit graphics draw them. Off keeps the original
+   *  dark edge and bare numerals. */
+  casing: boolean;
 }
+
+export type MapTexture = "plain" | "sport";
+
+export const MAP_TEXTURES: readonly MapTexture[] = ["plain", "sport"];
 
 export const DEFAULT_MAP_VIEW: MapView = {
   iso: true,
@@ -31,6 +45,8 @@ export const DEFAULT_MAP_VIEW: MapView = {
   shadow: 150,
   width: 120,
   backdrop: 35,
+  texture: "sport",
+  casing: true,
 };
 
 /** Slider bounds, also used to sanitise whatever comes back from storage. */
@@ -53,6 +69,9 @@ function sanitise(raw: unknown): Partial<MapView> {
   const clean: Partial<MapView> = {};
 
   if (typeof stored.iso === "boolean") clean.iso = stored.iso;
+  if (typeof stored.casing === "boolean") clean.casing = stored.casing;
+  if (MAP_TEXTURES.includes(stored.texture as MapTexture))
+    clean.texture = stored.texture as MapTexture;
 
   for (const [key, [min, max]] of Object.entries(MAP_VIEW_LIMITS)) {
     const value = stored[key];

@@ -16,7 +16,34 @@ const MIN_MAP_WIDTH = 280;
  *  wide monitor alike, and the surplus goes into the minisector columns. */
 const DEFAULT_TABLE_SHARE = 0.6;
 
-const STORAGE_KEY = "f1-dashboard-timing-width";
+/**
+ * Stored as a share of the row, not in pixels. A pixel width broke when the
+ * window moved between monitors: on the smaller one the resize clamp shrank
+ * the table and kept the shrunk value, so back on the wide one the table stayed
+ * narrow and the map swallowed all the extra width. The old pixel key
+ * ("f1-dashboard-timing-width") is simply ignored.
+ */
+const STORAGE_KEY = "f1-dashboard-timing-share";
+
+const readStoredShare = (): number | null => {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 && parsed < 1 ? parsed : null;
+  } catch {
+    // Private mode, or site data blocked.
+    return null;
+  }
+};
+
+const storeShare = (share: number) => {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, String(share));
+  } catch {
+    // The split still works for this session.
+  }
+};
 
 interface Split {
   /**
@@ -43,7 +70,11 @@ interface Split {
  * it. Persisted per browser. Desktop only — mobile stacks the two.
  */
 export function useTimingSplit(counts: SectorCounts): Split {
-  const [width, setWidth] = useState<number | null>(null);
+  // What the viewer chose, as a share of the row. The pixel width is derived
+  // on every render and clamped there, never written back, so a temporary
+  // squeeze (smaller monitor, narrow window) does not stick.
+  const [share, setShare] = useState<number | null>(null);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
 
   // Client-only: reading storage or the container during render would not
@@ -75,30 +106,14 @@ export function useTimingSplit(counts: SectorCounts): Split {
     [counts],
   );
 
-  // First measurement: the stored width, else the default share.
   useEffect(() => {
-    if (available === null || width !== null) return;
+    if (share === null) setShare(readStoredShare() ?? DEFAULT_TABLE_SHARE);
+  }, [share]);
 
-    let stored: number | null = null;
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = Number(raw);
-        if (Number.isFinite(parsed)) stored = parsed;
-      }
-    } catch {
-      // Private mode, or site data blocked.
-    }
-
-    setWidth(clamp(stored ?? available * DEFAULT_TABLE_SHARE, available));
-  }, [available, width, counts, clamp]);
-
-  // Keep the split legal when the window is resized.
-  useEffect(() => {
-    if (available === null || width === null) return;
-    const legal = clamp(width, available);
-    if (legal !== width) setWidth(legal);
-  }, [available, width, clamp]);
+  const width =
+    available === null || share === null
+      ? null
+      : (dragWidth ?? clamp(share * available, available));
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
@@ -119,20 +134,18 @@ export function useTimingSplit(counts: SectorCounts): Split {
         if (frame) return;
         frame = requestAnimationFrame(() => {
           frame = 0;
-          setWidth(next);
+          setDragWidth(next);
         });
       };
 
       const up = (e: PointerEvent) => {
         if (frame) cancelAnimationFrame(frame);
         const final = clamp(startWidth + (e.clientX - startX), container);
-        setWidth(final);
+        const nextShare = final / container;
+        setShare(nextShare);
+        setDragWidth(null);
         setDragging(false);
-        try {
-          window.localStorage.setItem(STORAGE_KEY, String(final));
-        } catch {
-          // The split still works for this session.
-        }
+        storeShare(nextShare);
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
         window.removeEventListener("pointercancel", up);
@@ -146,15 +159,9 @@ export function useTimingSplit(counts: SectorCounts): Split {
   );
 
   const reset = useCallback(() => {
-    if (available === null) return;
-    const standard = clamp(available * DEFAULT_TABLE_SHARE, available);
-    setWidth(standard);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, String(standard));
-    } catch {
-      // Ignored, as above.
-    }
-  }, [available, clamp]);
+    setShare(DEFAULT_TABLE_SHARE);
+    storeShare(DEFAULT_TABLE_SHARE);
+  }, []);
 
   return {
     containerRef,

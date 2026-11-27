@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useState, useMemo, useRef, useCallback } from "react";
+import {
+  useEffect,
+  useState,
+  useMemo,
+  useRef,
+  useCallback,
+  type CSSProperties,
+} from "react";
 import {
   Driver,
   TrackStatusInfo,
@@ -9,7 +16,7 @@ import {
 } from "@/types/f1";
 import { TEAM_COLORS } from "@/lib/constants";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { useMapView } from "@/hooks/useMapView";
+import { useMapView, type MapView } from "@/hooks/useMapView";
 import MapViewSettings from "./MapViewSettings";
 import WeatherOverlay from "@/components/WeatherOverlay";
 
@@ -154,6 +161,8 @@ const isoProject = (
 const ISO_EDGE = "#53535e";
 const ISO_EDGE_RGB: [number, number, number] = [83, 83, 94];
 const ISO_SURFACE = "#3a3a44";
+const CASING_EDGE = "#8F8E8E";
+const CASING_SURFACE = "#4C4C50";
 /** #ffb900, the yellow the map has always painted flagged sectors with. */
 const YELLOW_FLAG_RGB: readonly [number, number, number] = [255, 185, 0];
 /**
@@ -171,6 +180,64 @@ const backdropColour = (level: number) => {
   const channel = (i: number) =>
     Math.round(BACKDROP_FROM[i] + (BACKDROP_TO[i] - BACKDROP_FROM[i]) * k);
   return `rgb(${channel(0)}, ${channel(1)}, ${channel(2)})`;
+};
+
+const CARBON_ROWS = ["HHVV", "VHHV", "VVHH", "HVVH"];
+const CARBON_TILE = [
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">',
+  "<defs>",
+  '<linearGradient id="v" x1="0" y1="0" x2="1" y2="0">',
+  '<stop offset="0" stop-color="#111"/><stop offset=".25" stop-color="#222"/>',
+  '<stop offset=".5" stop-color="#2e2e2e"/><stop offset=".75" stop-color="#1c1c1c"/>',
+  '<stop offset="1" stop-color="#0d0d0d"/></linearGradient>',
+  '<linearGradient id="h" x1="0" y1="0" x2="0" y2="1">',
+  '<stop offset="0" stop-color="#141414"/><stop offset=".3" stop-color="#383838"/>',
+  '<stop offset=".5" stop-color="#4d4d4d"/><stop offset=".7" stop-color="#2a2a2a"/>',
+  '<stop offset="1" stop-color="#0f0f0f"/></linearGradient>',
+  "</defs>",
+  '<rect width="16" height="16" fill="#0a0a0a"/>',
+  ...CARBON_ROWS.flatMap((row, r) =>
+    row.split("").map(
+      (dir, c) =>
+        `<rect x="${c * 4 + 0.3}" y="${r * 4 + 0.3}" width="3.4" height="3.4" rx=".5" fill="url(#${dir.toLowerCase()})"/>`,
+    ),
+  ),
+  '<path d="M0 1.5H16M0 5.5H16M0 9.5H16M0 13.5H16" stroke="#fff" stroke-opacity=".04" stroke-width=".4"/>',
+  '<path d="M1.5 0V16M5.5 0V16M9.5 0V16M13.5 0V16" stroke="#000" stroke-opacity=".25" stroke-width=".4"/>',
+  "</svg>",
+].join("");
+
+const SPORT_LAYERS = [
+  // Satin sheen across the whole panel (the user's "brilloSatinado").
+  "linear-gradient(135deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0) 45%, rgba(255,255,255,0.05) 70%, rgba(0,0,0,0.35) 100%)",
+  `url("data:image/svg+xml,${encodeURIComponent(CARBON_TILE)}")`,
+].join(", ");
+
+const SPORT_SIZES = "100% 100%, 16px 16px";
+const SPORT_POSITIONS = "0 0, 0 0";
+const SPORT_REPEAT = "no-repeat, repeat";
+
+/**
+ * The isometric view lifts the panel off near-black so the flank and the cast
+ * shadow have something to darken against; the top-down view has neither, and
+ * its backdrop slider is hidden, so the sport backdrop there is laid straight
+ * onto the page colour instead of onto a slider value nobody can see.
+ */
+const backdropStyle = (view: MapView): CSSProperties | undefined => {
+  const sport = view.texture === "sport";
+  if (!view.iso && !sport) return undefined;
+  const base = view.iso
+    ? backdropColour(view.backdrop)
+    : `rgb(${BACKDROP_FROM.join(", ")})`;
+  return sport
+    ? {
+        backgroundColor: base,
+        backgroundImage: SPORT_LAYERS,
+        backgroundSize: SPORT_SIZES,
+        backgroundPosition: SPORT_POSITIONS,
+        backgroundRepeat: SPORT_REPEAT,
+      }
+    : { backgroundColor: base };
 };
 
 const rotate = (x: number, y: number, a: number, px: number, py: number) => {
@@ -1107,11 +1174,7 @@ export default function TrackMap({
       )}
       <div
         className="relative flex-1 min-h-0 flex items-center justify-center py-0 px-1"
-        style={
-          view.iso
-            ? { backgroundColor: backdropColour(view.backdrop) }
-            : undefined
-        }
+        style={backdropStyle(view)}
       >
       {weather && <WeatherOverlay weather={weather} />}
       <MapViewSettings view={view} update={updateView} reset={resetView} />
@@ -1190,9 +1253,15 @@ export default function TrackMap({
         {/* Track outline */}
         <path
           stroke={
-            isRedFlag ? "#ff4444" : view.iso ? ISO_EDGE : undefined
+            isRedFlag
+              ? "#ff4444"
+              : view.casing
+                ? CASING_EDGE
+                : view.iso
+                  ? ISO_EDGE
+                  : undefined
           }
-          className={isRedFlag || view.iso ? "" : "stroke-zinc-700"}
+          className={isRedFlag || view.casing || view.iso ? "" : "stroke-zinc-700"}
           strokeWidth={view.width}
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -1205,8 +1274,10 @@ export default function TrackMap({
 
         {/* Track surface */}
         <path
-          stroke={view.iso ? ISO_SURFACE : undefined}
-          className={view.iso ? "" : "stroke-zinc-800"}
+          stroke={
+            view.casing ? CASING_SURFACE : view.iso ? ISO_SURFACE : undefined
+          }
+          className={view.casing || view.iso ? "" : "stroke-zinc-800"}
           strokeWidth={200 * widthScale}
           strokeLinejoin="round"
           strokeLinecap="round"
@@ -1314,21 +1385,46 @@ export default function TrackMap({
           />
         )}
 
-        {/* Corner numbers */}
-        {corners.map((corner) => (
-          <text
-            key={`corner.${corner.number}`}
-            x={corner.labelPos.x}
-            y={corner.labelPos.y}
-            className="fill-zinc-600"
-            fontSize={280}
-            fontWeight="semibold"
-            textAnchor="middle"
-            dominantBaseline="middle"
-          >
-            {corner.number}
-          </text>
-        ))}
+        {corners.map((corner) =>
+          view.casing ? (
+            <g key={`corner.${corner.number}`}>
+              <circle
+                cx={corner.labelPos.x}
+                cy={corner.labelPos.y}
+                r={178}
+                // Graphite, not white: a white pill out-shone the cars and
+                // fought every driver tag that crossed it.
+                fill="#1f1f24"
+                stroke="#52525b"
+                strokeWidth={14}
+              />
+              <text
+                x={corner.labelPos.x}
+                y={corner.labelPos.y}
+                fill="#a1a1aa"
+                fontSize={190}
+                fontWeight="bold"
+                textAnchor="middle"
+                dominantBaseline="central"
+              >
+                {String(corner.number).padStart(2, "0")}
+              </text>
+            </g>
+          ) : (
+            <text
+              key={`corner.${corner.number}`}
+              x={corner.labelPos.x}
+              y={corner.labelPos.y}
+              className="fill-zinc-600"
+              fontSize={280}
+              fontWeight="semibold"
+              textAnchor="middle"
+              dominantBaseline="middle"
+            >
+              {corner.number}
+            </text>
+          ),
+        )}
 
         {/* Car dots — hovered driver rendered last so it appears on top */}
         {[...carPositions]

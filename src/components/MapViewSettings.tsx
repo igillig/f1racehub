@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Settings, RotateCcw } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { MAP_VIEW_LIMITS, type MapView } from "@/hooks/useMapView";
+import {
+  MAP_VIEW_LIMITS,
+  type MapView,
+  type MapTexture,
+} from "@/hooks/useMapView";
 
 interface Props {
   view: MapView;
@@ -99,6 +103,38 @@ export default function MapViewSettings({ view, update, reset }: Props) {
               </button>
             ))}
           </div>
+
+          <div className="mb-3 flex rounded border border-zinc-800 overflow-hidden text-[11px]">
+            {(
+              [
+                { texture: "plain", label: t("map.texturePlain") },
+                { texture: "sport", label: t("map.textureSport") },
+              ] as { texture: MapTexture; label: string }[]
+            ).map((option) => (
+              <button
+                key={option.texture}
+                type="button"
+                onClick={() => update({ texture: option.texture })}
+                className={`flex-1 py-1 transition-colors ${
+                  view.texture === option.texture
+                    ? "bg-zinc-800 text-zinc-100"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="mb-3 flex items-center justify-between gap-2 text-[11px] text-zinc-400 cursor-pointer">
+            {t("map.casing")}
+            <input
+              type="checkbox"
+              checked={view.casing}
+              onChange={(e) => update({ casing: e.target.checked })}
+              className="h-3.5 w-3.5 accent-red-500"
+            />
+          </label>
 
           <div className="flex flex-col gap-2.5">
             {view.iso && (
