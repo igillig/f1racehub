@@ -14,8 +14,6 @@ services:
     environment:
       - PORT=4000
       - PROXY_MODE=${PROXY_MODE:-auto}
-      - OPENF1_USERNAME=${OPENF1_USERNAME}
-      - OPENF1_PASSWORD=${OPENF1_PASSWORD}
       - REPLAY_SESSION_KEY=${REPLAY_SESSION_KEY}
       - NODE_ENV=${NODE_ENV:-production}
       - F1_LIVETIMING_TOKEN=${F1_LIVETIMING_TOKEN}

@@ -30,6 +30,8 @@ export interface Driver {
   inPit: boolean;
   isPitOutLap?: boolean;
   pitCount: number;
+  /** Last pit stop (SignalR PitStopSeries, Race/Sprint only). */
+  pitStop?: PitStop;
   retired: boolean;
   knockedOut: boolean; // Eliminated in qualifying
   currentLap?: number;
@@ -187,6 +189,15 @@ export interface OpenF1TimingEntry {
   retired: boolean;
   knocked_out: boolean;
   is_pit_out_lap: boolean;
+  pit_stop?: PitStop | null;
+}
+
+export interface PitStop {
+  /** Stationary time in seconds (the crew's 2–3 s). */
+  duration: number;
+  lap: number | null;
+  /** Whole pit lane transit, entry line to exit line, in seconds. */
+  lane: number | null;
 }
 
 export interface OpenF1Weather {

@@ -1,20 +1,14 @@
 /**
- * F1 SignalR Client — Live Timing (Segments + Sector Times)
+ * F1 SignalR Client — the only live source.
  *
- * Connects to the official F1 live timing SignalR endpoint in parallel with
- * MQTT to get real-time per-segment status updates and live sector times.
+ * Connects to the official F1 live timing feed (/signalrcore) and maps every
+ * topic it processes onto the OpenF1-shaped state the dashboard consumes:
+ * timing (positions, gaps, laps, sectors, mini-sectors, pit), tyres, track
+ * status, clock, drivers, race control, weather, team radio, GPS (Position.z)
+ * and car telemetry (CarData.z).
  *
- * OpenF1 (MQTT/REST) only delivers segments once a lap is COMPLETE.
- * The official F1 SignalR feed pushes each segment as the car crosses it,
- * which is what makes mini-sectors light up live.
- *
- * This client ONLY writes to:
- *   state.timing[num].segments_1 / _2 / _3
- *   state.timing[num].sector_1   / _2 / _3
- *   state.track_status
- *   state.drivers[num] (team name/colour — null in OpenF1 during live sessions)
- *
- * Everything else (position, gaps, tires, pit stops, etc.) stays with MQTT.
+ * The feed pushes each segment as the car crosses it; OpenF1 only delivered
+ * them once a lap was complete, which is why this replaced it.
  *
  * Log tag: [signalr]
  */
@@ -42,7 +36,7 @@ const WS_BASE = `wss://${SIGNALR_HOST}/signalrcore`;
 const RS = "\x1e";
 
 // Topics: TimingData for live segments/sector times, TimingStats for personal best sectors,
-// TrackStatus and ExtrapolatedClock as fast overrides (OpenF1 MQTT doesn't provide these live).
+// TrackStatus and ExtrapolatedClock: flags and session clock (OpenF1 has no live equivalent).
 // DriverList because OpenF1 delivers team_name/team_colour as null during live
 // sessions (backfilled only after the session ends).
 /**
@@ -51,8 +45,8 @@ const RS = "\x1e";
  * snapshot is most of the content (ChampionshipPrediction, TopThree).
  */
 const RECORD_ONLY_TOPICS = [
-  "PitStopSeries",          // per-stop pit lane / stationary time, live
-  "PitLaneTimeCollection",  // pit lane time per driver
+  "PitStopSeries",          // per-stop stationary / pit lane time (also processed: pit_stop)
+  "PitLaneTimeCollection",  // pit lane transit per driver
   "TyreStintSeries",        // stints in a tidier shape than TimingAppData
   "LapSeries",              // position lap by lap
   "TopThree",               // podium banner data
@@ -73,7 +67,7 @@ const SUBSCRIBE_TOPICS = [
   "DriverList",
   "Position.z",          // compressed GPS — gated (Pro entitlement); recorded if delivered
   // New: processed live + recorded
-  "RaceControlMessages", // real-time flags with marshal sector — faster than OpenF1 MQTT
+  "RaceControlMessages", // real-time flags with marshal sector
   "WeatherData",         // real-time weather
   "TimingAppData",       // tyre compound + stint info in real time
   // New: recorded only (live processing deferred)
@@ -136,6 +130,17 @@ export function getRawSignalRDebug() {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/**
+ * DriverList.PublicIdRight is a Cloudinary public id on media.formula1.com
+ * ("common/f1/2026/haasf1team/rafcam01/2026haasf1teamrafcam01right").
+ * c_thumb + g_face crops the portrait to a square around the face, which is
+ * what the map avatar circle needs.
+ */
+function headshotFromPublicId(publicId) {
+  if (typeof publicId !== "string" || !publicId.trim()) return null;
+  return `https://media.formula1.com/image/upload/c_thumb,g_face,w_240,h_240/q_auto/${publicId.trim()}.png`;
+}
 
 /**
  * Parse an F1 lap/sector time string ("1:23.456" or "23.456") to seconds.
@@ -245,7 +250,6 @@ function processTimingData(data, isSnapshot = false) {
         // Also clear the CHEQUERED flag — the end-of-segment flag must not
         // persist into the next segment while waiting for SignalR's GREEN update.
         currentStateRef.track_status = { flag: "GREEN" };
-        currentStateRef._signalrTrackStatusSet = true;
         console.log(
           `[signalr] Qualifying part advanced to Q${part} — timing data and track status cleared`,
         );
@@ -305,6 +309,19 @@ function processTimingData(data, isSnapshot = false) {
     if (driverData.NumberOfLaps != null) {
       const laps = parseInt(String(driverData.NumberOfLaps), 10);
       if (!isNaN(laps)) {
+        // The out lap ends when the lap counter moves past the lap the car
+        // left the pits on. Nothing in the feed says "out lap over" (PitOut
+        // goes false ~30 s after the exit, mid-lap), and InPit only clears it on
+        // the next stop — so without this the OUT badge stayed lit through
+        // every flying lap after a stop. A stale flag with no recorded start
+        // (reconnect snapshot) also ends on the next lap.
+        if (
+          entry.is_pit_out_lap &&
+          laps > (entry.pit_out_from_lap ?? entry.lap_number ?? 0)
+        ) {
+          entry.is_pit_out_lap = false;
+          entry.pit_out_from_lap = null;
+        }
         entry.lap_number = laps;
         changed = true;
       }
@@ -330,9 +347,10 @@ function processTimingData(data, isSnapshot = false) {
     } else if (driverData.InPit === false || driverData.PitOut === true) {
       entry.in_pit = false;
       if (driverData.PitOut === true) {
-        // Driver just exited the pit — show OUT badge immediately.
-        // MQTT v1/laps will eventually overwrite this when the pit-out lap completes.
+        // Driver just exited the pit — show OUT badge immediately, until the
+        // lap counter moves on (see NumberOfLaps above).
         entry.is_pit_out_lap = true;
+        entry.pit_out_from_lap = entry.lap_number ?? 0;
       }
       changed = true;
     } else if (isSnapshot && entry.in_pit) {
@@ -343,12 +361,10 @@ function processTimingData(data, isSnapshot = false) {
 
     // BestLapTime / LastLapTime — authoritative source for qualifying best/last laps.
     // SignalR resets these between Q1/Q2/Q3, so the snapshot correctly reflects
-    // the current part's state. Setting _signalrTimingInit tells MQTT historical
-    // lap loading to skip overwriting these with data from prior qualifying parts.
+    // the current part's state.
     if (driverData.BestLapTime !== undefined) {
       const seconds = parseF1Time(driverData.BestLapTime?.Value);
       entry.best_lap = seconds; // null when Value is "" (no time set this part)
-      entry._signalrTimingInit = true;
       changed = true;
     }
     if (driverData.LastLapTime !== undefined) {
@@ -455,8 +471,6 @@ function processTrackStatus(data) {
   if (!currentStateRef || !data) return;
   const flag = STATUS_TO_FLAG[String(data.Status)];
   if (flag) {
-    // Mark as set by SignalR so MQTT historical data cannot overwrite it
-    currentStateRef._signalrTrackStatusSet = true;
     currentStateRef.track_status = { flag };
     if (broadcastFn) broadcastFn("update", currentStateRef);
   }
@@ -566,7 +580,13 @@ function processDriverList(data) {
       team_colour: info.TeamColour ?? existing.team_colour,
       // Official headshot on the F1 media CDN: the map falls back to it when
       // there is no local /drivers/<TLA>.png (rookies, reserve drivers).
-      headshot_url: info.HeadshotUrl ?? existing.headshot_url ?? null,
+      // PublicIdRight first: HeadshotUrl is missing for some drivers (CAM,
+      // Lusail 2026) and, when present, only resolves to a silhouette for them.
+      headshot_url:
+        headshotFromPublicId(info.PublicIdRight) ??
+        info.HeadshotUrl ??
+        existing.headshot_url ??
+        null,
     };
 
     if (
@@ -602,6 +622,8 @@ let f1SessionPath = "";
 // here. SessionInfo deltas are partial, so they get merged, not replaced.
 let lastSessionInfo = null;
 let lastSessionStatus = "";
+// UTC ms of the newest "Finished"/"Finalised" in SessionData — see latestFinishedMs().
+let lastFinishedMs = null;
 
 function processSessionInfo(data) {
   if (data) lastSessionInfo = { ...(lastSessionInfo || {}), ...data };
@@ -674,6 +696,14 @@ const FEED_STATUS_OVER = new Set(["Finalised"]);
 // connected a few minutes early is what makes lights-out look instant.
 const FEED_PRE_SESSION_MS = 5 * 60_000;
 const FEED_POST_SESSION_MS = 30 * 60_000;
+// A session whose own status still says it is running counts as live this long
+// past its scheduled end: rain or red flags can push a session well beyond its
+// slot (a race may run up to 3 h of total time). Past that, a "Started" is a
+// status that never got closed, not a session.
+const FEED_MAX_OVERRUN_MS = 3 * 60 * 60_000;
+// SessionStatus values that mark the session (or, in Qualifying, a segment) as
+// finished. The newest one's timestamp is when the session really ended.
+const FEED_STATUS_FINISHED = new Set(["Finished", "Finalised", "Ends"]);
 
 /** "-08:00:00" → -28_800_000. Returns 0 for anything unparseable. */
 function offsetToMs(offset) {
@@ -708,11 +738,31 @@ function latestSessionStatus(data) {
 function processSessionData(data) {
   const status = latestSessionStatus(data);
   if (status) lastSessionStatus = status;
+  const finished = latestFinishedMs(data);
+  if (finished !== null && finished > (lastFinishedMs ?? 0)) lastFinishedMs = finished;
 }
 
 /**
- * Tri-state, like checkActiveSession(): true / false / null when the feed did
- * not say enough to tell.
+ * When the newest "Finished"/"Finalised" in a SessionData payload happened
+ * (UTC ms), or null. This is the session's *real* end, which is what the post-
+ * session grace counts from: a session stretched 40 min by rain ends 40 min
+ * after its scheduled EndDate. In Qualifying every segment break is a
+ * "Finished" too, so the newest one is the end of Q3.
+ */
+function latestFinishedMs(data) {
+  const series = data?.StatusSeries;
+  if (!series) return null;
+  let newest = null;
+  for (const entry of Array.isArray(series) ? series : Object.values(series)) {
+    if (!FEED_STATUS_FINISHED.has(entry?.SessionStatus)) continue;
+    const ms = Date.parse(toUtcISO(entry.Utc) ?? "");
+    if (Number.isFinite(ms) && ms > (newest ?? 0)) newest = ms;
+  }
+  return newest;
+}
+
+/**
+ * Tri-state: true / false / null when the feed did not say enough to tell.
  *
  * Order matters. "Finalised"/archived is the only unambiguous end-of-session
  * marker, and the feed keeps serving the last session's SessionInfo for hours
@@ -721,7 +771,11 @@ function processSessionData(data) {
  * and inside the window the status is what knows about a session that went
  * green early or is sitting under a red flag.
  */
-function decideFeedLiveness(info = lastSessionInfo, seriesStatus = lastSessionStatus) {
+function decideFeedLiveness(
+  info = lastSessionInfo,
+  seriesStatus = lastSessionStatus,
+  finishedMs = lastFinishedMs,
+) {
   if (!info) return { live: null, over: false, reason: "no SessionInfo from the feed" };
 
   const offsetMs = offsetToMs(info.GmtOffset);
@@ -742,6 +796,11 @@ function decideFeedLiveness(info = lastSessionInfo, seriesStatus = lastSessionSt
     return {
       live: false,
       over: true,
+      // When the session really ended (newest "Finished" in SessionData),
+      // falling back to the scheduled end. The idle supervisor keeps a
+      // just-finished session (final classification, last radios) on screen
+      // for a while counted from here.
+      endMs: finishedMs ?? endMs,
       reason: `${name} is over (${archived ? "archived" : `status=${status}`})`,
     };
   }
@@ -751,10 +810,22 @@ function decideFeedLiveness(info = lastSessionInfo, seriesStatus = lastSessionSt
       ? now >= startMs - FEED_PRE_SESSION_MS && now <= endMs + FEED_POST_SESSION_MS
       : null;
 
+  // A session still running past its slot (rain, red flags) says so itself.
+  // Before the window check, or an overrun would read as "nothing on air".
+  const liveStatus = FEED_STATUS_LIVE.has(status)
+    ? status
+    : FEED_STATUS_LIVE.has(seriesStatus)
+      ? seriesStatus
+      : "";
+  const overrunOk =
+    endMs === null ||
+    (now <= endMs + FEED_MAX_OVERRUN_MS &&
+      (startMs === null || now >= startMs - FEED_PRE_SESSION_MS));
+  if (liveStatus && overrunOk)
+    return { live: true, over: false, reason: `${name} status=${liveStatus}` };
+
   if (inWindow === false)
     return { live: false, over: false, reason: `${name} outside its scheduled window` };
-  if (FEED_STATUS_LIVE.has(status) || FEED_STATUS_LIVE.has(seriesStatus))
-    return { live: true, over: false, reason: `${name} status=${status || seriesStatus}` };
   if (inWindow === true)
     return { live: true, over: false, reason: `${name} inside its scheduled window` };
   return { live: null, over: false, reason: `${name} has no usable window or status` };
@@ -857,6 +928,66 @@ function processTimingAppData(data) {
         }
       }
     }
+  }
+  if (changed && broadcastFn) broadcastFn("update", currentStateRef);
+}
+
+/**
+ * PitStopSeries — the stop itself: stationary time (`PitStopTime`, the 2–3 s
+ * the crew takes) plus the whole pit lane transit (`PitLaneTime`). Race/Sprint
+ * only — it never arrived in Practice (Lusail FP3 2026).
+ *
+ * Shape (FastF1 / undercutf1; NOT yet verified against /signalrcore, so the
+ * parsing is defensive): `PitTimes[num]` is a list of stops — an array in the
+ * snapshot, an object keyed by stop index in deltas — each
+ * `{ Timestamp, PitStop: { RacingNumber, PitStopTime, PitLaneTime, Lap } }`.
+ *
+ * Only the newest stop per driver is kept, in `pit_stop`. The client shows it
+ * for a few seconds when it *changes*, so a reconnect snapshot that resends
+ * the same stop must not look like a new one.
+ *
+ * PitLaneTimeCollection is still recorded but not used: it is the lane transit
+ * only (20–30 s, minutes for a garage stay in Practice), not the stop.
+ */
+// Merged PitStopSeries per driver: num → stop index → { PitStopTime, PitLaneTime, Lap }.
+// Deltas may carry only the fields that changed (a stop can land without its
+// time and get it a message later), so stops are merged, never replaced.
+const pitStopSeries = new Map();
+
+function processPitStopSeries(data) {
+  const pitTimes = data?.PitTimes;
+  if (!currentStateRef || !pitTimes || typeof pitTimes !== "object") return;
+  let changed = false;
+  for (const [driverNum, stops] of Object.entries(pitTimes)) {
+    if (!stops || typeof stops !== "object" || driverNum.startsWith("_")) continue;
+    const num = String(driverNum);
+    const merged = pitStopSeries.get(num) ?? {};
+    for (const [idx, item] of Object.entries(stops)) {
+      const stop = item?.PitStop ?? item;
+      if (!stop || typeof stop !== "object" || idx.startsWith("_")) continue;
+      merged[idx] = { ...merged[idx], ...stop };
+    }
+    pitStopSeries.set(num, merged);
+
+    let newest = null;
+    for (const stop of Object.values(merged)) {
+      const duration = parseFloat(stop.PitStopTime);
+      if (!Number.isFinite(duration) || duration <= 0) continue;
+      const lap = parseInt(stop.Lap, 10);
+      const lane = parseFloat(stop.PitLaneTime);
+      const candidate = {
+        duration,
+        lap: Number.isFinite(lap) ? lap : null,
+        lane: Number.isFinite(lane) ? lane : null,
+      };
+      if (!newest || (candidate.lap ?? -1) >= (newest.lap ?? -1)) newest = candidate;
+    }
+    if (!newest) continue;
+    const entry = ensureTimingEntry(currentStateRef, num);
+    const prev = entry.pit_stop;
+    if (prev && prev.duration === newest.duration && prev.lap === newest.lap) continue;
+    entry.pit_stop = newest;
+    changed = true;
   }
   if (changed && broadcastFn) broadcastFn("update", currentStateRef);
 }
@@ -1035,8 +1166,6 @@ function applyPositionFrame(frame) {
     if (coords?.X != null && coords?.Y != null) {
       currentStateRef.location[String(num)] = { x: coords.X, y: coords.Y, t };
       queueLocationFix(currentStateRef, String(num), coords.X, coords.Y, t);
-      // Seal timestamp so MQTT handleLocation won't override SignalR GPS
-      currentStateRef.locationSignalRTs = Date.now();
       currentStateRef.locationSource = "signalr";
       changed = true;
     }
@@ -1079,6 +1208,7 @@ function handleFeedMessage(topic, data, isSnapshot = false) {
   else if (topic === "RaceControlMessages") processRaceControlMessages(data);
   else if (topic === "Position.z")      processPosition(data);
   else if (topic === "CarData.z")       processCarData(data);
+  else if (topic === "PitStopSeries")   processPitStopSeries(data);
   // SessionData stays out of the SSE state (the frontend derives liveness from
   // session.date_end, which SessionInfo covers), but its status series is what
   // getFeedLiveness() reads to tell a quiet live session from a dead feed.
@@ -1200,8 +1330,7 @@ async function connect() {
   const auth = buildAuthContext({ log: true });
   if (!auth) {
     // No token → nothing to connect to (the classic endpoint is dead). Don't
-    // reconnect-spam; the dashboard falls back to MQTT and shows the degraded
-    // banner until a token is provided.
+    // reconnect-spam; the proxy stays on the demo until a token is provided.
     console.warn(
       "[signalr] F1_LIVETIMING_TOKEN not set — F1 live timing unavailable (feed gated by F1 since 2025). Skipping SignalR.",
     );
@@ -1318,8 +1447,7 @@ export function startSignalR(broadcast, stateRef) {
   broadcastFn = broadcast;
   currentStateRef = stateRef;
 
-  // In signalr-only mode there is no startMQTT() to seed these structures, so
-  // do it here (no-ops if a mode already initialised them).
+  // Seed the state structures (no-ops when they already exist).
   if (!stateRef.session) stateRef.session = null;
   if (!stateRef.drivers) stateRef.drivers = {};
   if (!stateRef.timing) stateRef.timing = {};
@@ -1349,13 +1477,14 @@ export function stopSignalR() {
   positionMsgCount = 0;
   carDataMsgCount = 0;
   tyreCompoundSeen = false;
+  pitStopSeries.clear();
   clearPendingPositionFrames();
   f1SessionPath = "";
   // A stopped client knows nothing. Keeping the last SessionInfo would let a
   // still-open scheduled window vouch for a source that is no longer there.
   lastSessionInfo = null;
   lastSessionStatus = "";
-  if (currentStateRef) currentStateRef.locationSignalRTs = null;
+  lastFinishedMs = null;
   broadcastFn = null;
   currentStateRef = null;
 }
@@ -1405,9 +1534,9 @@ const PROBE_TOPICS = [
  * closes — it never touches currentState and never broadcasts, so it is safe to
  * call while replay owns the dashboard.
  *
- * This is the way out of replay when OpenF1's REST answers 401 (which it does
- * for its entire API *during* a live session). Tri-state `live`, same contract
- * as checkActiveSession().
+ * This is the only way out of replay: OpenF1's REST answers 401 for its entire
+ * API *during* a live session, so it cannot say a session started. Tri-state
+ * `live`, same contract as decideFeedLiveness().
  */
 export async function probeLiveSession({ timeoutMs = 15_000 } = {}) {
   // The live client already holds a connection; its own state is the better
@@ -1457,7 +1586,7 @@ export async function probeLiveSession({ timeoutMs = 15_000 } = {}) {
       } catch {
         /* already gone */
       }
-      const verdict = decideFeedLiveness(info, status);
+      const verdict = decideFeedLiveness(info, status, null);
       // No SessionInfo at all, yet timing frames keep coming: something is
       // running out there, and standing still in replay would be worse.
       if (verdict.live === null && deltas >= 3) {
@@ -1499,7 +1628,7 @@ export async function probeLiveSession({ timeoutMs = 15_000 } = {}) {
       }
       // Answer as soon as the snapshot is conclusive instead of waiting out the
       // timeout — the watchdog is holding a replay the viewer is staring at.
-      if (info && decideFeedLiveness(info, status).live !== null) finish("");
+      if (info && decideFeedLiveness(info, status, null).live !== null) finish("");
     });
 
     socket.on("error", (err) => finish(`probe socket error (${err.message})`));

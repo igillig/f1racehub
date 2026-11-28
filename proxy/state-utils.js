@@ -1,4 +1,4 @@
-// Shared state helpers for mqtt-client.js, live-polling.js and replay.js.
+// Shared state helpers for signalr-client.js and replay.js.
 
 /** Ensure a timing entry exists for a driver. Returns the entry. */
 export function ensureTimingEntry(state, driverNum) {

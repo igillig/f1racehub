@@ -26,20 +26,6 @@ import {
 } from "./radio-transcriber.js";
 import { getCircuitMap } from "./circuit-map.js";
 import {
-  startMQTT,
-  stopMQTT,
-  isMQTTRunning,
-  hasMQTTCredentials,
-  checkActiveSession,
-  ensureValidToken,
-  getRawMqttDebug,
-} from "./mqtt-client.js";
-import {
-  startLivePolling,
-  stopLivePolling,
-  isLivePollingRunning,
-} from "./live-polling.js";
-import {
   startSignalR,
   stopSignalR,
   isSignalRRunning,
@@ -52,9 +38,14 @@ import { createStreamBuffer, MAX_DELAY_MS } from "./stream-buffer.js";
 
 const PORT = process.env.PORT || 4000;
 
-// Mode: "live-polling" | "mqtt" | "openf1" (alias for mqtt) | "replay" | "signalr" | "auto"
-// "signalr" runs the official F1 live timing feed as the sole source — no
-// OpenF1 MQTT/REST. Used to validate a full F1-native data path.
+// Mode: "auto" | "signalr" | "replay".
+// The official F1 SignalR feed is the only live source. "auto" and "signalr"
+// are the same thing: start the feed if there is an F1_LIVETIMING_TOKEN, and
+// let the idle supervisor drop to replay when nothing is on air. OpenF1 is
+// only used through its FREE REST tier (replay archive, calendar, standings).
+// The old "mqtt" / "openf1" / "live-polling" modes were removed with the paid
+// OpenF1 tier; they are read as "auto".
+const LEGACY_MODES = new Set(["mqtt", "openf1", "live-polling"]);
 const PROXY_MODE = process.env.PROXY_MODE || "auto";
 
 // Store current state (OpenF1-native format)
@@ -445,28 +436,6 @@ function clearCurrentState() {
   broadcastSSE("reset", {});
 }
 
-async function upgradeToOpenF1Live() {
-  console.log(
-    "[proxy] Watchdog: live session detected — stopping replay, starting MQTT+SignalR",
-  );
-  stopReplay();
-  clearCurrentState();
-
-  const ok = await startMQTT(broadcastSSE, currentState);
-  if (ok) {
-    startSignalR(broadcastSSE, currentState);
-    stopSessionWatchdog();
-  } else {
-    // False positive: session just crossed the 30-min grace window between
-    // the watchdog check and the MQTT connect attempt. Restart replay so
-    // the dashboard isn't left with an empty state.
-    console.log(
-      "[proxy] Watchdog: MQTT found no active session — restarting replay",
-    );
-    startReplaySupervised();
-  }
-}
-
 // Between sessions the probe answers the same thing every 60 s; log a verdict
 // only when it changes.
 let lastProbeReason = "";
@@ -474,10 +443,9 @@ let lastProbeReason = "";
 /**
  * Ask the official feed whether a session is on air, and upgrade if it is.
  *
- * This is the way out of replay when OpenF1 cannot answer — which is most of
- * the time that matters, because OpenF1 returns 401 for its entire REST API
- * *while* a session is live. The feed's own auth (F1_LIVETIMING_TOKEN) is
- * independent of OpenF1, and SignalR is the live source in production anyway.
+ * The feed is the only oracle: OpenF1 returns 401 for its entire REST API
+ * *while* a session is live, so it cannot tell a session started — asking it
+ * first is how the proxy once sat in replay through a whole FP2.
  */
 async function upgradeViaFeedProbe() {
   const verdict = await probeLiveSession();
@@ -498,19 +466,6 @@ async function upgradeViaFeedProbe() {
   stopReplay();
   clearCurrentState();
   startSignalR(broadcastSSE, currentState);
-
-  // MQTT adds only the historical REST preload (laps, stints, race control) on
-  // top of the live feed, and it is the one call here that can block for
-  // seconds, so it is not awaited: SignalR is already streaming. It is also
-  // expected to fail while OpenF1 is locked — that costs nothing.
-  if (hasMQTTCredentials()) {
-    startMQTT(broadcastSSE, currentState).catch((err) =>
-      console.warn(
-        `[proxy] Watchdog: MQTT preload failed (${err.message}) — SignalR is live regardless`,
-      ),
-    );
-  }
-
   stopSessionWatchdog();
   return true;
 }
@@ -520,43 +475,11 @@ async function tryUpgradeToLive() {
     stopSessionWatchdog();
     return;
   }
+  // Without a token there is no live source to upgrade to.
+  if (!process.env.F1_LIVETIMING_TOKEN) return;
 
   try {
-    if (hasMQTTCredentials()) {
-      // Tri-state, and all three answers mean something different here. An
-      // unknown used to read as "live" and tore down a perfectly good replay,
-      // leaving the dashboard empty until someone redeployed; then it read as
-      // "not live", which is how the proxy sat in replay through an entire
-      // live session. It is neither — it is a question for the feed.
-      const sessionLive = await checkActiveSession();
-      if (sessionLive === true) {
-        await upgradeToOpenF1Live();
-        return;
-      }
-      // `false` is a real answer — nothing is on air, stay in the demo.
-      if (sessionLive === false) return;
-      // `null` is not. OpenF1 locks its REST with 401 for the whole duration of
-      // a live session, so "I can't tell" is what it says exactly when a
-      // session starts. Asking only OpenF1 left the proxy in replay for an
-      // entire session (Las Vegas FP2 2026) until someone restarted it.
-      await upgradeViaFeedProbe();
-      return;
-    }
-
-    // No MQTT credentials. The F1 feed is the live source in production, so ask
-    // it first; live-polling is just the credential-free fallback.
-    if (process.env.F1_LIVETIMING_TOKEN && (await upgradeViaFeedProbe())) return;
-
-    // live-polling checks for an active session internally
-    const ok = await startLivePolling(broadcastSSE, currentState);
-    if (ok) {
-      console.log(
-        "[proxy] Watchdog: live session detected — stopping replay, starting live-polling",
-      );
-      stopReplay();
-      clearCurrentState();
-      stopSessionWatchdog();
-    }
+    await upgradeViaFeedProbe();
   } catch (err) {
     console.error("[proxy] Watchdog check error:", err.message);
   }
@@ -573,7 +496,7 @@ const REPLAY_RETRY_MAX_MS = 5 * 60_000;
 let replayRetryTimer = null;
 
 function aLiveSourceIsUp() {
-  return isMQTTRunning() || isLivePollingRunning() || isSignalRActive();
+  return isSignalRActive();
 }
 
 async function startReplaySupervised(attempt = 0) {
@@ -604,22 +527,23 @@ async function startReplaySupervised(attempt = 0) {
 }
 
 // ── Live-source idle supervisor ──────────────────────────────────────────────
-// A live source can be "running" and still deliver nothing. The session check
-// answers `null` when OpenF1 cannot be reached, the startup path connects on
-// that maybe, and the watchdog stops itself as soon as MQTT is up — so a wrong
-// guess used to park the proxy in mqtt-live forever: no frames, no demo
-// banner, and a redeploy the only way out. If no session is on air, go back to
-// replay and let the watchdog upgrade again when one really starts.
+// A live source can be "running" and still deliver nothing: startup connects
+// SignalR without knowing whether anything is on air, and the watchdog stops
+// itself as soon as it is up. If no session is on air, go back to replay and
+// let the watchdog upgrade again when one really starts.
 //
 // Two independent exits. The feed's own verdict is the fast one: it names the
 // session it is serving and whether that session is over, within seconds of
 // connecting, which is how the proxy gets out of a between-sessions
 // `signalr-live` with nothing to show. Silence is the slow one, for sources
-// that say nothing at all — a dead MQTT connection, a SignalR client retrying
-// forever on an expired token.
+// that say nothing at all — a SignalR client retrying forever on an expired
+// token.
 
 const LIVE_IDLE_LIMIT_MS = 5 * 60_000;
 const LIVE_IDLE_CHECK_MS = 60_000;
+// How long a finished session stays on screen (final classification, last
+// radios) before cutting to the demo. Counted from its scheduled end.
+const POST_SESSION_GRACE_MS = 30 * 60_000;
 
 async function checkLiveSourceIdle() {
   // SignalR counts as a live source — it is *the* live source in production,
@@ -640,21 +564,23 @@ async function checkLiveSourceIdle() {
   // is in-memory, and it stays right while OpenF1 is locked out with 401.
   if (feed.live === true) return;
 
-  // `null` is not a confirmation either — only a literal `true` holds the
-  // source up. OpenF1 counts the 30 min after `date_end` as active, which is
-  // what keeps a just-finished session (final classification, last radios) on
-  // screen instead of cutting to the demo at the chequered flag.
-  const sessionLive = await checkActiveSession();
-  if (sessionLive === true) return;
+  // A session that just finished keeps its final classification on screen
+  // instead of cutting to the demo at the chequered flag. Only a session that
+  // ended recently: on startup between sessions the feed reports the previous
+  // one as over too, hours after its end, and that must not hold anything.
+  if (
+    feed.over &&
+    Number.isFinite(feed.endMs) &&
+    Date.now() - feed.endMs < POST_SESSION_GRACE_MS
+  )
+    return;
 
   console.warn(
     `[proxy] Falling back to replay — ${
       feed.over ? feed.reason : `live source silent for ${Math.round(idleMs / 1000)}s`
     }, no active session confirmed`,
   );
-  stopMQTT();
   stopSignalR();
-  stopLivePolling();
   clearCurrentState();
   await startReplaySupervised();
   startSessionWatchdog();
@@ -704,8 +630,7 @@ async function maintainSessionArchive() {
 
 // First check is delayed so it doesn't compete with the startup flow
 // (startReplay may already be downloading the same session). Runs in every
-// mode: the SQLite replay archive is built from OpenF1's FREE REST tier, which
-// signalr-only mode keeps (it only drops the paid MQTT live source).
+// mode: the SQLite replay archive is built from OpenF1's FREE REST tier.
 setTimeout(() => {
   maintainSessionArchive();
   setInterval(maintainSessionArchive, ARCHIVE_CHECK_INTERVAL_MS);
@@ -723,20 +648,6 @@ function stopSessionWatchdog() {
   if (sessionWatchdog) {
     clearInterval(sessionWatchdog);
     sessionWatchdog = null;
-  }
-}
-
-// No live session found — start replay so the dashboard always has data.
-// The watchdog will upgrade to a live source the moment a session appears.
-async function startFallbackNoLive() {
-  console.log("[proxy] No live session — checking live-polling...");
-  const success = await startLivePolling(broadcastSSE, currentState);
-  if (!success) {
-    console.log(
-      "[proxy] No active session — starting replay (watchdog will upgrade to live)",
-    );
-    startReplaySupervised();
-    startSessionWatchdog();
   }
 }
 
@@ -805,9 +716,7 @@ const handleRequest = async (req, res) => {
       pruneLandingViewers();
     }
     let mode = "unknown";
-    if (isLivePollingRunning()) mode = "live-polling";
-    else if (isMQTTRunning()) mode = "mqtt-live";
-    else if (isSignalRRunning()) mode = "signalr-live";
+    if (isSignalRRunning()) mode = "signalr-live";
     else if (isReplayRunning()) mode = "replay";
     else if (sessionWatchdog !== null) mode = "standby";
 
@@ -821,8 +730,6 @@ const handleRequest = async (req, res) => {
       mode,
       clients: sseClients.size + landingViewers.size,
       hasState: Object.keys(currentState).length > 0,
-      mqttAvailable: hasMQTTCredentials(),
-      mqttRunning: isMQTTRunning(),
       signalrRunning: isSignalRRunning(),
       locationSource: currentState.locationSource ?? "none",
       watchdogRunning: sessionWatchdog !== null,
@@ -1003,13 +910,6 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // Raw MQTT debug — last 20 messages per topic
-  if (req.url === "/api/debug/mqtt") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(getRawMqttDebug(), null, 2));
-    return;
-  }
-
   // Raw SignalR debug — last 20 messages per topic (TimingData filtered to key fields)
   if (req.url === "/api/debug/signalr") {
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -1048,11 +948,9 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // OpenF1 read-through proxy — forwards whitelisted GET endpoints to OpenF1
-  // with paid-tier auth when available (higher rate limit, no 429 bursts).
-  // Used by the landing (sessions) and the standings page (championship, etc.).
-  // OpenF1 REST is FREE — kept in every mode including signalr-only, which only
-  // drops the paid MQTT live source, not the free REST endpoints.
+  // OpenF1 read-through proxy — forwards whitelisted GET endpoints to OpenF1's
+  // FREE REST tier (anonymous). Used by the landing (sessions) and the
+  // standings page (championship, etc.).
   //
   // Responses are cached per path+query: fresh for OPENF1_FRESH_MS, and the last
   // good body is served as STALE when OpenF1 answers 5xx or times out. Without
@@ -1089,22 +987,6 @@ const handleRequest = async (req, res) => {
     }
     try {
       const headers = { Accept: "application/json" };
-      if (hasMQTTCredentials()) {
-        // Best effort only. These endpoints are on OpenF1's FREE tier — the
-        // token just buys a higher rate limit — so an expired or rejected
-        // token must not take the calendar down with it. Before this, a
-        // throw from ensureValidToken() skipped the request entirely and
-        // answered 502, which is one of the ways the landing ended up with
-        // "Calendario no disponible".
-        try {
-          const token = await ensureValidToken();
-          if (token) headers["Authorization"] = `Bearer ${token}`;
-        } catch (err) {
-          console.warn(
-            `[proxy] OpenF1 token unavailable, retrying anonymously: ${err.message}`,
-          );
-        }
-      }
       const upstreamRes = await fetch(upstreamUrl, {
         headers,
         signal: AbortSignal.timeout(8000),
@@ -1156,7 +1038,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// Last line of defence. A stray rejection somewhere in the MQTT/SignalR/replay
+// Last line of defence. A stray rejection somewhere in the SignalR/replay
 // plumbing is not a reason to disconnect every viewer, and the container's
 // restart policy would only paper over it — so log loudly and keep serving.
 process.on("unhandledRejection", (reason) => {
@@ -1167,8 +1049,6 @@ process.on("unhandledRejection", (reason) => {
 function shutdown(signal) {
   console.log(`[proxy] ${signal} received — shutting down`);
   stopSessionWatchdog();
-  stopLivePolling();
-  stopMQTT();
   stopSignalR();
   stopReplay();
   server.close(() => process.exit(0));
@@ -1186,57 +1066,25 @@ server.listen(PORT, async () => {
   console.log(`[proxy] Mode: ${PROXY_MODE}`);
   console.log(`[proxy] ─────────────────────────────────────`);
 
-  if (PROXY_MODE === "live-polling") {
-    console.log("[proxy] Override: live-polling...");
-    const success = await startLivePolling(broadcastSSE, currentState);
-    if (!success) {
-      startSessionWatchdog();
-    }
-  } else if (PROXY_MODE === "mqtt" || PROXY_MODE === "openf1") {
-    console.log("[proxy] Override: MQTT + SignalR hybrid...");
-    const sessionLive = await startMQTT(broadcastSSE, currentState);
-    if (sessionLive) {
-      startSignalR(broadcastSSE, currentState);
-    } else {
-      startFallbackNoLive();
-    }
-  } else if (PROXY_MODE === "replay") {
+  if (LEGACY_MODES.has(PROXY_MODE)) {
+    console.warn(
+      `[proxy] PROXY_MODE=${PROXY_MODE} no longer exists (paid OpenF1 tier removed) — running as auto`,
+    );
+  }
+
+  if (PROXY_MODE === "replay") {
     console.log("[proxy] Override: replay...");
     startReplaySupervised();
-  } else if (PROXY_MODE === "signalr") {
-    console.log("[proxy] Override: signalr live (F1 native, no paid MQTT)...");
-    console.log(
-      "[proxy] Live = SignalR. OpenF1 REST (free tier) kept for calendar/standings/archive.",
-    );
+  } else if (process.env.F1_LIVETIMING_TOKEN) {
+    // Connect without asking whether anything is on air: the feed reports
+    // what it is serving, and the idle supervisor drops to replay within a
+    // minute when that session is over.
+    console.log("[proxy] F1 token present — starting SignalR live source");
     startSignalR(broadcastSSE, currentState);
   } else {
-    // Auto mode
-    console.log(`[proxy] Auto mode — checking for live session...`);
-    if (hasMQTTCredentials()) {
-      const sessionLive = await startMQTT(broadcastSSE, currentState);
-      if (sessionLive) {
-        // Run SignalR in parallel for live segment/sector-time updates
-        startSignalR(broadcastSSE, currentState);
-      } else {
-        console.log("[proxy] No live session via MQTT — using fallback...");
-        startFallbackNoLive();
-      }
-    } else if (process.env.F1_LIVETIMING_TOKEN) {
-      // No MQTT credentials, but an F1 live-timing token → the official SignalR
-      // feed is the live source (drops the paid OpenF1 MQTT tier). checkActiveSession
-      // can't confirm liveness without OpenF1 creds (returns null), so connect
-      // SignalR directly; it reports whatever is on air.
-      console.log("[proxy] F1 token present — starting SignalR live source");
-      startSignalR(broadcastSSE, currentState);
-    } else {
-      const sessionLive = await checkActiveSession();
-      if (sessionLive) {
-        console.log("[proxy] Live session detected — starting live-polling...");
-        const success = await startLivePolling(broadcastSSE, currentState);
-        if (!success) startFallbackNoLive();
-      } else {
-        startFallbackNoLive();
-      }
-    }
+    console.warn(
+      "[proxy] No F1_LIVETIMING_TOKEN — no live source available, demo only",
+    );
+    startReplaySupervised();
   }
 });

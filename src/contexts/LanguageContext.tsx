@@ -48,6 +48,7 @@ const translations = {
     // DriverRow
     "driver.inPit": "En boxes",
     "driver.pitOut": "Vuelta de salida",
+    "driver.pitStopTime": "Parada en boxes: {{time}} s",
     "driver.retired": "Retirado",
     "driver.drsInactive": "DRS inactivo",
     "driver.tireAge": "Edad del neumático",
@@ -329,6 +330,7 @@ const translations = {
     // DriverRow
     "driver.inPit": "In pit",
     "driver.pitOut": "Pit out lap",
+    "driver.pitStopTime": "Pit stop: {{time}} s",
     "driver.retired": "Retired",
     "driver.drsInactive": "DRS inactive",
     "driver.tireAge": "Tire age",

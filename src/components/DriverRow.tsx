@@ -1,6 +1,7 @@
 "use client";
 
-import { Driver, SectorStatus } from "@/types/f1";
+import { Driver, PitStop, SectorStatus } from "@/types/f1";
+import { usePitStopFlash } from "@/hooks/usePitStopFlash";
 import { TEAM_COLORS, TIRE_COMPOUNDS, TEAM_LOGOS_2026 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -132,30 +133,45 @@ function TireCompound({
   );
 }
 
-// PIT indicator - shows cyan PIT when in pit, yellow OUT on pit-out lap, dim otherwise
+// PIT indicator - shows cyan PIT when in pit, yellow OUT on pit-out lap, dim
+// otherwise. For a few seconds after a stop it shows the stationary time in
+// red instead.
 function PitIndicator({
   inPit,
   isPitOutLap,
+  pitStop,
   t,
 }: {
   inPit?: boolean;
   isPitOutLap?: boolean;
+  pitStop?: PitStop;
   t: (key: string, params?: Record<string, string | number>) => string;
 }) {
+  const stopTime = usePitStopFlash(pitStop);
   const isOut = !inPit && isPitOutLap;
   return (
     <div
       className={cn(
-        "text-base inline-flex h-9 w-full items-center justify-center rounded-md font-mono font-black",
-        inPit
-          ? "border-[3px] border-cyan-500 text-cyan-500"
-          : isOut
-            ? "border-[3px] border-yellow-400 text-yellow-400"
-            : "border-2 border-zinc-800 text-zinc-800",
+        "inline-flex h-9 w-full items-center justify-center rounded-md font-mono font-black",
+        stopTime
+          ? "border-[3px] border-red-500 bg-red-500/15 text-red-500 text-sm tracking-tighter"
+          : inPit
+            ? "text-base border-[3px] border-cyan-500 text-cyan-500"
+            : isOut
+              ? "text-base border-[3px] border-yellow-400 text-yellow-400"
+              : "text-base border-2 border-zinc-800 text-zinc-800",
       )}
-      title={inPit ? t("driver.inPit") : isOut ? t("driver.pitOut") : undefined}
+      title={
+        stopTime
+          ? t("driver.pitStopTime", { time: stopTime })
+          : inPit
+            ? t("driver.inPit")
+            : isOut
+              ? t("driver.pitOut")
+              : undefined
+      }
     >
-      {isOut ? "OUT" : "PIT"}
+      {stopTime ?? (isOut ? "OUT" : "PIT")}
     </div>
   );
 }
@@ -399,6 +415,7 @@ export default function DriverRow({
         <PitIndicator
           inPit={driver.inPit}
           isPitOutLap={driver.isPitOutLap}
+          pitStop={driver.pitStop}
           t={t}
         />
       )}

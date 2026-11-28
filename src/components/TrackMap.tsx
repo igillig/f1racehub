@@ -78,7 +78,7 @@ interface TargetPosition {
 
 // GPS playback runs this far behind the newest fix, on the DATA's clock (the
 // timestamp each fix carries), never on arrival time. Arrival is useless for
-// timing: MQTT delivers ~2 Hz fixes in bursts — two 100 ms apart, then ~900 ms
+// timing: the feed delivers ~2 Hz fixes in bursts — two 100 ms apart, then ~900 ms
 // of silence — so a speed derived from arrival gaps came out several times too
 // high and the extrapolation below would fire a car around the circuit.
 const GPS_RENDER_DELAY_MS = 750;
@@ -321,7 +321,7 @@ export default function TrackMap({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // True when at least one driver has real GPS coordinates from SignalR/MQTT
+  // True when at least one driver has real GPS coordinates (SignalR Position.z)
   const hasGpsData = useMemo(
     () => drivers.some((d) => d.trackX != null && d.trackX !== 0 && d.trackY != null && d.trackY !== 0),
     [drivers],
@@ -655,7 +655,7 @@ export default function TrackMap({
         return;
       }
 
-      // Primary: GPS coordinates from OpenF1 MQTT (v1/location), ~3.7 Hz
+      // Primary: GPS coordinates (SignalR Position.z live, OpenF1 location in replay)
       if (!hasNoLocationData) {
         // Project a raw GPS coordinate onto the track polyline, returning a
         // fractional index — snapping to whole points (~15m apart) turns a

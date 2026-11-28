@@ -1,6 +1,6 @@
 # F1 RaceHub
 
-Dashboard en tiempo real para telemetría de Fórmula 1, construido con Next.js y Node.js. Consume datos de [OpenF1](https://openf1.org) vía MQTT (tier pago) y del feed oficial de F1 vía SignalR, con modo replay para cuando no hay sesión activa.
+Dashboard en tiempo real para telemetría de Fórmula 1, construido con Next.js y Node.js. En vivo consume el feed oficial de F1 vía SignalR; fuera de sesión hace replay de sesiones archivadas desde la API gratuita de [OpenF1](https://openf1.org).
 
 ![F1 Dashboard](https://img.shields.io/badge/Next.js-14-black?style=flat-square&logo=next.js)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?style=flat-square&logo=typescript)
@@ -29,15 +29,13 @@ Browser (Next.js 14)
   └─ useF1DataSSE.ts (EventSource → /api/sse)
        └─ Next.js rewrite → proxy:4000
             └─ proxy/server.js (Node.js)
-                 ├─ mqtt-client.js     (OpenF1 MQTT — tier pago, fuente primaria en vivo)
-                 ├─ signalr-client.js  (F1 oficial SignalR — mini-sectores, clock, qualifying)
-                 ├─ live-polling.js    (OpenF1 REST polling — tier gratuito, fallback)
-                 └─ replay.js          (OpenF1 datos históricos — cuando no hay sesión activa)
+                 ├─ signalr-client.js  (F1 oficial SignalR — única fuente en vivo)
+                 └─ replay.js          (sesiones archivadas — cuando no hay sesión activa)
 ```
 
 El proxy normaliza todas las fuentes en un único stream SSE. El frontend nunca habla directamente con las APIs de F1.
 
-En modo live, MQTT y SignalR corren en paralelo: SignalR tiene prioridad para mini-sectores, tiempos de sector en curso, estado de pista y clock; MQTT cubre location (mapa), neumáticos, team radio y clima.
+En vivo todo sale de SignalR: tiempos, mini-sectores, neumáticos, banderas, clock, mapa (GPS), telemetría, radios y clima. OpenF1 se usa solo por su REST gratuita: archivo de sesiones para el replay, calendario y standings.
 
 ## Inicio Rápido
 
@@ -73,12 +71,10 @@ Configurar `PROXY_MODE` en `proxy/.env`:
 
 | Modo | Fuente | Credenciales |
 |---|---|---|
-| `mqtt` / `openf1` | OpenF1 MQTT — push en tiempo real (tier pago) | Sí (`OPENF1_USERNAME` / `OPENF1_PASSWORD`) |
-| `live-polling` | OpenF1 REST API — polling cada 4–8s (tier gratuito) | No |
-| `replay` | Datos históricos OpenF1 (GP de Azerbaiyán 2024) | No |
-| `auto` | Replay por defecto → sube a MQTT automáticamente cuando detecta sesión activa | Depende |
+| `auto` / `signalr` | Feed oficial de F1 (SignalR) en vivo; replay cuando no hay sesión | `F1_LIVETIMING_TOKEN` |
+| `replay` | Solo demo: sesión archivada | No |
 
-Con `auto` (recomendado), el proxy arranca en replay y el watchdog sube a MQTT+SignalR en cuanto detecta una sesión en vivo. Al terminar la sesión vuelve a replay solo.
+Con `auto`, el proxy conecta SignalR al arrancar; si no hay nada al aire pasa a replay, y el watchdog le pregunta al feed cada 60 s si empezó una sesión. Sin token solo hay demo.
 
 ## Variables de Entorno
 
@@ -94,11 +90,7 @@ NEXT_PUBLIC_PROXY_URL=
 ```env
 PROXY_MODE=auto
 
-# Solo necesario para MQTT (OpenF1 tier pago)
-OPENF1_USERNAME=tu_usuario
-OPENF1_PASSWORD=tu_contraseña
-
-# Token JWT para F1 SignalR oficial (opcional pero recomendado)
+# Token JWT para F1 SignalR oficial (sin él solo hay demo)
 # Extraerlo de DevTools en formula1.com — expira cada ~4 días
 # F1_LIVETIMING_TOKEN=tu_token_jwt
 ```
@@ -135,7 +127,6 @@ OPENF1_PASSWORD=tu_contraseña
 ### Backend (proxy)
 
 - **Node.js 20**
-- **mqtt** — cliente MQTT para OpenF1 broker (`mqtt.openf1.org:8883`, TLS)
 - **ws** — WebSocket para SignalR
 - **nodemon** — recarga en desarrollo
 
@@ -143,12 +134,11 @@ OPENF1_PASSWORD=tu_contraseña
 
 [OpenF1](https://openf1.org) es una API pública de telemetría de F1:
 
-- **Tier gratuito** — REST API, ~30 req/min. Suficiente para live-polling y replay.
-- **Tier pago** — acceso MQTT para push en tiempo real y mayor rate limit (60 req/min).
+- **Tier gratuito** — REST API, ~30 req/min. Es lo único que se usa: replay, calendario y standings. Durante una sesión en vivo OpenF1 responde 401 a todo pedido anónimo; el proxy sirve su última copia cacheada.
 
 El feed oficial de F1 (`livetiming.formula1.com`) provee datos vía SignalR con latencia ~200ms: mini-sectores, tiempos de sector en curso, estado de pista, clock de sesión y estado de knockout en clasificación. Requiere token JWT extraído de formula1.com (expira cada ~4 días).
 
-Los datos en vivo solo están disponibles durante sesiones oficiales. Fuera de sesión, el proxy sirve automáticamente una sesión grabada del GP de Azerbaiyán 2024.
+Los datos en vivo solo están disponibles durante sesiones oficiales. Fuera de sesión, el proxy sirve automáticamente la última sesión archivada.
 
 ## Apoyar el proyecto
 

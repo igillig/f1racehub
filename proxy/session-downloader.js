@@ -4,7 +4,7 @@
  * Downloads a complete OpenF1 session into SQLite (session-store.js) so replay
  * can serve it locally. Heavy topics (location, intervals) are fetched in time
  * windows to keep responses manageable; everything is paced to respect OpenF1
- * rate limits (paid 60 req/min, free 30).
+ * free-tier rate limit (30 req/min).
  *
  * Per-topic verification: after a session is marked complete, topics that came
  * back empty are retried on later passes (up to MAX_TOPIC_ATTEMPTS). This
@@ -28,7 +28,8 @@ const TAG = "[session-db]";
 const KEEP_SESSIONS = 3;
 const MAX_TOPIC_ATTEMPTS = 4;
 // Don't download a session until it's been over for this long — OpenF1 needs
-// time to consolidate, and it keeps the cutoff consistent with checkActiveSession().
+// time to consolidate, and the idle supervisor keeps a finished session on
+// screen for the same 30 min.
 const SESSION_OVER_GRACE_MS = 30 * 60 * 1000;
 
 // topic → REST path is identical. dateField = property holding the event
@@ -113,8 +114,7 @@ async function fetchTopic(session, def) {
 }
 
 // Merge missing team info — OpenF1 returns null team_name/team_colour for a
-// while after a session ends (same gap the live path patches with
-// backfillTeamInfo() in mqtt-client.js); without this the dashboard renders
+// while after a session ends; without this the dashboard renders
 // white driver boxes and white map dots.
 // Pass 1: newest archived session that has the driver (free, local).
 // Pass 2: the driver's REST history — covers rookies/FP1-only drivers that

@@ -11,8 +11,6 @@ Browser (Next.js 14)
             └─ proxy/server.js (Node.js)
                  ├─ stream-buffer.js  (rolling window of broadcast frames — delayed starts)
                  ├─ signalr-client.js (F1 oficial SignalR — ÚNICA fuente live)
-                 ├─ mqtt-client.js    (OpenF1 MQTT paid — código dormido, ver abajo)
-                 ├─ live-polling.js   (OpenF1 REST polling — free, fallback)
                  ├─ radio-transcriber.js (team radio → texto, OpenAI STT + cache SQLite)
                  └─ replay.js         (session replay — SQLite archive first, REST fallback)
                       ├─ session-store.js      (SQLite archive, better-sqlite3)
@@ -20,13 +18,13 @@ Browser (Next.js 14)
                       └─ openf1-rest.js        (shared auth-aware fetch)
 ```
 
-`openf1-client.js` and `f1dash-client.js` were deleted. `mqtt-client.js` is the correct OpenF1 paid client, but it is **no longer the live path** — see below.
+`mqtt-client.js` (OpenF1 paid MQTT) and `live-polling.js` (OpenF1 REST polling) were **deleted** on 2026-11-28, together with the OpenF1 credentials: the paid tier is no longer paid for. See git history if they are ever needed.
 
 The proxy normalizes all sources into a single SSE stream. The frontend never talks directly to F1 APIs.
 
 ## Fuente de datos en vivo: SignalR, y nada más
 
-**Estado actual (rama `release/production`, post-merge de `feature/signalr-only`): el vivo es 100% SignalR.** El tier pago de OpenF1 MQTT se dejó de usar.
+**El vivo es 100% SignalR.** El tier pago de OpenF1 (MQTT + REST autenticada) se dejó de pagar y su código se borró; no hay `OPENF1_USERNAME`/`PASSWORD` en ningún lado.
 
 `signalr-client.js` cubre los 15 topics que antes se repartían entre dos fuentes:
 
@@ -74,7 +72,10 @@ The proxy normalizes all sources into a single SSE stream. The frontend never ta
 - El archivo SQLite de sesiones para el modo replay/demo (`session-downloader.js`).
 - Calendario y próxima sesión (`src/lib/calendar.ts`, `src/hooks/useNextF1Session.ts`).
 - Standings del campeonato (`src/lib/championship.ts`).
-- `checkActiveSession()` en `mqtt-client.js`, que el watchdog sigue llamando.
+
+Todo anónimo: **OpenF1 contesta 401 a cualquier pedido anónimo mientras hay una
+sesión en vivo**, así que durante una sesión eso sale del cache persistido de
+abajo, no de OpenF1.
 
 **El passthrough OpenF1 tiene cache persistido.** Las rutas de
 `OPENF1_PASSTHROUGH` en `server.js` (`sessions`, `championship_drivers`,
@@ -100,24 +101,22 @@ al aire y no hay topic de schedule entre los 15. Por eso el último recurso de
 `useNextF1Session.ts` es `/api/state` (la sesión actual del proxy), que solo
 ayuda si hay sesión en vivo.
 
-**`mqtt-client.js` y `live-polling.js` son código dormido**, no borrado: siguen alcanzables por `PROXY_MODE=mqtt` / `live-polling`, y `auto` los elige solo si hay credenciales de OpenF1. Sin `OPENF1_USERNAME`/`PASSWORD`, `auto` arranca SignalR directo.
-
 **El feed se pregunta a sí mismo si hay sesión.** `probeLiveSession()`
 (signalr-client.js) abre una conexión corta, lee el snapshot del Subscribe y
 cierra: no toca `currentState` ni emite nada, así que se puede llamar mientras
 el replay está al aire. Es la única salida de replay que funciona durante una
 sesión, porque **OpenF1 contesta 401 en toda su REST justamente mientras hay
-sesión en vivo** y `checkActiveSession()` devuelve `null` precisamente cuando
-empieza una. El veredicto (`getFeedLiveness()`, también expuesto en `/health`
+sesión en vivo**. El veredicto (`getFeedLiveness()`, también expuesto en `/health`
 como `feedSession`) sale de `SessionInfo` + `SessionData`:
 
 - `SessionStatus: "Finalised"` o `ArchiveStatus.Status: "Complete"` → terminada,
   y es lo único que se trata como fin **autoritativo** (acción inmediata).
+- Un status en vivo (`Started`, `Aborted` = bandera roja, `Suspended`) es
+  "en vivo" **aunque se haya pasado del horario**, hasta 3 h después del
+  `EndDate`: lluvia o banderas rojas estiran la sesión y el horario no se
+  entera. Más allá de eso es un `Started` que nunca se cerró.
 - Si no, manda la ventana programada (`StartDate`/`EndDate` son hora local del
   circuito, hay que restarle `GmtOffset`), con 5 min antes y 30 min después.
-  Un `Started` viejo que quedó colgado no alcanza para decir "en vivo".
-- Dentro de la ventana manda el status, que es lo que sabe de una sesión que
-  arrancó antes o está bajo bandera roja (`Aborted` = en vivo).
 - **`"Finished"` NO es fin de sesión**: en clasificación el status va
   Started → Finished → Inactive → Started en cada corte de segmento
   (verificado contra Las Vegas Qualifying 2026).
@@ -169,7 +168,7 @@ sesión en vivo al aire.
 | `src/hooks/useF1DataSSE.ts` | Main data hook — SSE connection, state, reconnect logic |
 | `proxy/server.js` | Proxy entry point — picks mode, starts SSE server |
 | `proxy/signalr-client.js` | **Fuente live única** — F1 oficial `/signalrcore`, JWT + sticky cookie, 15 topics |
-| `proxy/mqtt-client.js` | OpenF1 paid tier (dormido) — OAuth2 + MQTT `mqtt.openf1.org:8883`; aún provee `checkActiveSession()` |
+| `proxy/openf1-rest.js` | Fetch anónimo a la REST gratuita de OpenF1 (replay, archivo) con backoff de 429 |
 | `proxy/replay.js` | Historical replay — polls OpenF1 REST, auth-aware rate limits |
 | `proxy/radio-transcriber.js` | Transcribe cada clip de team radio (OpenAI STT) y cachea el texto en SQLite |
 | `proxy/stream-buffer.js` | Rolling window of broadcast frames + snapshots — serves delayed viewers their starting point |
@@ -187,15 +186,16 @@ Set `PROXY_MODE` in `proxy/.env`:
 
 | Mode | Source | Needs credentials? |
 |---|---|---|
-| `signalr` | **F1 oficial SignalR — el modo en producción** | Yes (`F1_LIVETIMING_TOKEN`) |
-| `mqtt` / `openf1` | OpenF1 MQTT (paid, dormido) + SignalR en paralelo | Yes (`OPENF1_USERNAME/PASSWORD`) |
-| `live-polling` | OpenF1 REST API | No |
-| `replay` | OpenF1 historical data (Baku 2024) | No |
-| `auto` | MQTT (si hay creds) → SignalR (si hay token F1) → live-polling → replay | Depends |
+| `auto` / `signalr` | **F1 oficial SignalR** en vivo, replay cuando no hay nada al aire | `F1_LIVETIMING_TOKEN` |
+| `replay` | Solo demo (sesión archivada) | No |
 
-**Auto mode fallback chain**: `hasMQTTCredentials()` → MQTT + SignalR en paralelo. Si no hay credenciales pero sí `F1_LIVETIMING_TOKEN` → **SignalR directo, sin chequear sesión** (`checkActiveSession()` devuelve `null` sin credenciales de OpenF1, así que se conecta y se deja que el feed reporte lo que haya en el aire). Sin token ni credenciales → `checkActiveSession()` y live-polling, o replay.
+`mqtt`, `openf1` y `live-polling` ya no existen: el proxy loguea un warning y
+corre como `auto`.
 
-**No active session**: when `date_end` of the latest session is >30 min in the past, `checkActiveSession()` returns false and the proxy falls back to replay automatically.
+**Arranque**: con `F1_LIVETIMING_TOKEN` conecta SignalR **sin chequear sesión**
+y deja que el feed reporte lo que haya en el aire; el idle supervisor (abajo)
+baja a replay en un minuto si esa sesión ya terminó. Sin token → solo replay,
+sin watchdog (no hay fuente a la que subir).
 
 **Radios de la sesión anterior**: `session_key=latest` de OpenF1 laguea al
 empezar una sesión, así que la carga histórica puede traer las radios de la
@@ -204,22 +204,12 @@ sesión previa, y `currentState.team_radio` sobrevive al cambio de sesión.
 `session.date_start - 10 min` y corre en cada push de radio; el hook del
 frontend filtra igual, porque una pestaña abierta cruza el cambio de sesión.
 
-**Session watchdog**: when the proxy falls back to replay, a watchdog timer fires every 60s and asks whether a session is on air — first `checkActiveSession()` (OpenF1), and when that cannot tell, the official feed itself. As soon as one is, the watchdog stops replay, clears state and starts the live source automatically. This prevents the common failure where the proxy starts during a break between sessions and stays in replay for the entire next session.
+**Session watchdog**: when the proxy falls back to replay, a watchdog timer fires every 60s and asks the official feed (`probeLiveSession()`) whether a session is on air. As soon as one is, it stops replay, clears state and starts SignalR. This prevents the proxy from staying in replay for the entire next session when it started during a break.
 
-`checkActiveSession()` es **tri-state**: `true`, `false`, o `null` cuando no
-pudo saber (OpenF1 contesta 401 en toda su REST durante una sesión en vivo, y
-un rate limit se ve igual). Los tres significan algo distinto en el watchdog:
-`true` → MQTT+SignalR; `false` → no hay nada al aire, se queda el demo; `null`
-→ **se le pregunta al feed oficial** (`probeLiveSession()`, ver arriba) y se
-sube a SignalR si hay sesión, con MQTT disparado en paralelo y sin `await`
-(solo aporta la precarga histórica por REST, que de todos modos falla mientras
-OpenF1 está bloqueado).
-
-Tratar el `null` como "no" es lo que dejó al proxy en replay durante toda la
-FP2 de Las Vegas 2026: el único oráculo para salir de replay era la API que se
-bloquea justo durante las sesiones. Reiniciar los contenedores lo arreglaba
-porque el arranque es asimétrico — `startMQTT()` **conecta igual** con un
-chequeo `null` (mqtt-client.js) y además levanta SignalR.
+El feed es el **único** oráculo. Antes se le preguntaba primero a OpenF1
+(`checkActiveSession()`, borrado), y como OpenF1 se bloquea con 401 justo
+durante las sesiones, el proxy quedó en replay durante toda la FP2 de Las Vegas
+2026.
 
 **Live-source idle supervisor**: un source puede estar "corriendo" y no
 entregar nada. Cada 60s, si hay un source vivo, se vuelve a replay por dos
@@ -229,14 +219,21 @@ caminos distintos:
   los segundos de conectar, y es lo que saca al proxy de un `signalr-live`
   entre sesiones sin datos y sin banner de demo.
 - **Lento**: 5 min sin broadcastear nada (`lastDataAgeSec` en `/health`), para
-  los que no dicen nada — un MQTT muerto, un SignalR reintentando para siempre
-  con el token vencido.
+  los que no dicen nada — un SignalR reintentando para siempre con el token
+  vencido.
 
 En los dos casos se retiene el source si el feed confirma sesión al aire (un
-momento tranquilo: bandera roja, hueco entre tandas de práctica) o si OpenF1
-contesta `true` — sus 30 min de gracia después de `date_end` son los que dejan
-la clasificación final y las últimas radios en pantalla en vez de cortar al
-demo en la bandera a cuadros.
+momento tranquilo: bandera roja, hueco entre tandas de práctica) o si la sesión
+terminó hace menos de 30 min: eso deja la clasificación final y las últimas
+radios en pantalla en vez de cortar al demo en la bandera a cuadros.
+
+"Terminó" es `feed.endMs` = el `Utc` del último `Finished`/`Finalised` de
+`SessionData.StatusSeries` (el fin **real**; en qualy, el de Q3), y si no hay,
+el `EndDate` programado. Con el programado, una sesión estirada 40 min por
+lluvia cortaba al demo apenas se finalizaba. Contar desde un timestamp del feed,
+y no desde que se vio `over`, es lo que evita retener 30 min una sesión vieja
+al arrancar entre sesiones (el feed sigue sirviendo el `SessionInfo` de la
+última durante horas).
 
 **SignalR cuenta como live source** en los tres supervisores
 (`aLiveSourceIsUp()` mira intención, no socket abierto, así que un cliente
@@ -245,15 +242,6 @@ reintentando también se rescata), y un retry pendiente de
 el demo arrancaba encima de la sesión en curso.
 
 **Replay is supervised**: every `startReplay()` call in `server.js` goes through `startReplaySupervised()`, which retries with backoff (30s → 5 min) — a failed start used to leave the dashboard with nothing and no retry. In `replay.js`, each poll cycle is wrapped in try/catch: one throw used to kill the recursive `setTimeout` chain for good, freezing the demo mid-session and never reaching the end-of-data check that loops it back.
-
-## OpenF1 MQTT (paid tier)
-
-- Auth: `POST https://api.openf1.org/token` with `username`/`password` → Bearer token
-- Broker: `mqtt.openf1.org:8883` (TLS)
-- Topics mirror REST paths: `v1/laps`, `v1/intervals`, `v1/position`, `v1/location`, etc.
-- `ensureValidToken()` is exported and used by `replay.js` for authenticated REST calls
-- Historical data (laps, intervals, stints, race control, team radio) loaded at startup via REST before MQTT connects
-- Rate limits: free = 30 req/min, paid = 60 req/min
 
 ## Replay & SQLite session archive
 
@@ -306,7 +294,7 @@ sesión y la vuelta como contexto en el prompt, tuteo neutro y pretérito simple
 (nada de voseo ni de "ha ido empeorando").
 
 - **Dónde**: `proxy/radio-transcriber.js`. Cada fuente que empuja un clip
-  (`signalr-client`, `mqtt-client`, `live-polling`, `replay`) llama a
+  (`signalr-client`, `replay`) llama a
   `enrichRadios(state, broadcastFn)`. Lo cacheado se adjunta en el acto; lo que
   falta se encola (concurrencia 2, 3 intentos) y aterriza en un frame posterior.
   Nunca bloquea el camino del dato en vivo.
@@ -385,9 +373,9 @@ delay never multiplies work on the server.
 
 ## Frontend — `proxyMode` and Demo Banner
 
-`useF1DataSSE.ts` polls `/health` and reads `data.mode`. Valores posibles: `signalr-live` (producción), `mqtt-live`, `live-polling`, `replay`, `standby`, `unknown`. When `proxyMode === "replay"`, `page.tsx` shows a yellow banner: **"Modo Demo: Datos en vivo no disponibles. Mostrando sesión grabada."**
+`useF1DataSSE.ts` polls `/health` and reads `data.mode`. Valores posibles: `signalr-live`, `replay`, `standby`, `unknown`. When `proxyMode === "replay"`, `page.tsx` shows a yellow banner: **"Modo Demo: Datos en vivo no disponibles. Mostrando sesión grabada."**
 
-`signalrDegraded` trata `mqtt-live` y `signalr-live` como modos en vivo; si hay sesión en vivo y SignalR está caído, se muestra el banner de degradado.
+`signalrDegraded` es `signalr-live` con `signalrRunning: false` (el feed reconectando); ahí se muestra el banner de degradado.
 
 `isLive` in `sessionInfo` derives from `SessionInfo.EndDate`: if set and >30 min ago → false. Affects `TrackMap` behavior.
 
@@ -397,8 +385,6 @@ delay never multiplies work on the server.
 |---|---|
 | `[proxy]` | server.js startup/shutdown |
 | `[proxy-sse]` | SSE client connect/disconnect |
-| `[openf1-mqtt]` | mqtt-client.js |
-| `[live-polling]` | live-polling.js |
 | `[Replay]` | replay.js |
 | `[signalr]` | signalr-client.js — fuente live |
 | `[radio-tx]` | radio-transcriber.js — transcripción de team radio |
@@ -406,7 +392,7 @@ delay never multiplies work on the server.
 ## Tech Stack
 
 - **Frontend**: Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, shadcn/ui, Framer Motion
-- **Backend**: Node.js 20, `ws` (WebSocket), `mqtt`, nodemon (dev)
+- **Backend**: Node.js 20, `ws` (WebSocket), better-sqlite3, nodemon (dev)
 - **Fonts**: Official F1 Display (Regular, Bold, Wide) — in `public/fonts/`
 - **Path alias**: `@/*` → `src/*`
 - **Dark mode**: Tailwind `class`-based
@@ -450,9 +436,8 @@ Base URL: `https://api.openf1.org/v1`. All endpoints support generic filtering o
 
 **Pit detection pattern**: A driver is in the pit lane between `/v1/pit`'s `date` and `date + lane_duration * 1000ms`. The `is_pit_out_lap` field in `/v1/laps` only marks the **outlap** (lap after exit) — it does NOT indicate the driver is currently in the pit lane.
 
-**⚠️ Pit windows are only reliable in Race/Sprint.** In Practice/Quali, `lane_duration` is often null and the windows routinely cover on-track timed laps (verified against Barcelona FP1 2026: 211 timed laps fell inside supposed pit windows). Rules enforced in code: SignalR owns `in_pit` whenever it's connected (`handlePit` returns early); OpenF1 pit windows only apply as fallback in race-like sessions (mqtt-client, live-polling); replay uses a lap-activity heuristic for Practice/Quali (`isDriverOnTrackByLaps` in replay.js).
+**⚠️ Pit windows are only reliable in Race/Sprint.** In Practice/Quali, `lane_duration` is often null and the windows routinely cover on-track timed laps (verified against Barcelona FP1 2026: 211 timed laps fell inside supposed pit windows). Rules enforced in code: SignalR owns `in_pit` whenever it's connected (`handlePit` returns early); replay uses a lap-activity heuristic for Practice/Quali (`isDriverOnTrackByLaps` in replay.js).
 
-**MQTT topics** mirror REST paths: `v1/laps`, `v1/pit`, `v1/position`, etc.
 
 ## Principio rector: tiempo real ante todo
 
@@ -481,12 +466,12 @@ espera ocurre en el browser, nunca en la captura.
 
 Todo lo de la tabla sale hoy de una sola fuente: SignalR. La tabla queda porque
 explica **por qué** se dejó OpenF1 MQTT, y porque la columna "fuente correcta"
-es la regla a respetar si alguna vez se reactiva el código dormido.
+es la regla a respetar si alguna vez vuelve otra fuente en vivo.
 
 **SignalR** = `livetiming.formula1.com/signalrcore` — feed oficial de la F1, WebSocket, datos por evento (no polling). **Gratuito pero con auth desde 2025**, y los topics de GPS/telemetría piden F1 TV Pro.
-**OpenF1 MQTT** = paid tier, push-based, segmentos/sectores solo al completar la vuelta. **Ya no se usa en vivo.**
+**OpenF1 MQTT** = paid tier, push-based, segmentos/sectores solo al completar la vuelta. **Borrado**; no se paga más.
 
-Si el modo híbrido se reactiva (`PROXY_MODE=mqtt`), la regla sigue siendo: SignalR no puede ser sobreescrito por datos de OpenF1 para los campos que gestiona (segmentos, sectores, track_status, clock, in_pit, posición).
+Si alguna vez vuelve una segunda fuente en vivo, la regla sigue siendo: SignalR no puede ser sobreescrito por datos de OpenF1 para los campos que gestiona (segmentos, sectores, track_status, clock, in_pit, posición).
 
 ## Conventions
 

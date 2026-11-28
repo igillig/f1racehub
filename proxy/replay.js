@@ -10,7 +10,6 @@
  * env var > newest archived session in SQLite > Baku 2024 (fallback).
  */
 
-import { hasMQTTCredentials } from "./mqtt-client.js";
 import { API_BASE, fetchJSON as fetchJSONShared, sleep } from "./openf1-rest.js";
 import * as store from "./session-store.js";
 import { enrichRadios } from "./radio-transcriber.js";
@@ -41,18 +40,14 @@ const REPLAY_SPEED = 1;
 
 // 6 requests per cycle (pos, intervals, laps, location, race_control, team_radio).
 // Uses recursive setTimeout (not setInterval) so cycles never overlap.
-// Paid limit: 60 req/min = 1 req/s sustained. To avoid burst 429s we space
-//   requests at 800ms each: 6×0.8s = 4.8s for requests + 6s gap = ~10.8s/cycle → ~33 req/min
 // Free limit: 30 req/min = 0.5 req/s. 6×1.8s = 10.8s + 4s gap = ~15s/cycle → ~24 req/min
-const PAID_POLL_INTERVAL_MS = 6000;
 const FREE_POLL_INTERVAL_MS = 4000;
-const PAID_REQUEST_DELAY_MS = 800;
 const FREE_REQUEST_DELAY_MS = 1800;
 
 // DB mode: 1s cadence — no rate limits when serving from SQLite
 const DB_POLL_INTERVAL_MS = 1000;
 
-// Set at startReplay() based on source (SQLite vs REST) and credentials
+// Set at startReplay() based on source (SQLite vs REST)
 let POLL_INTERVAL_MS = FREE_POLL_INTERVAL_MS;
 let REQUEST_DELAY_MS = FREE_REQUEST_DELAY_MS;
 let POLL_WINDOW_SECONDS = 8 * REPLAY_SPEED;
@@ -89,7 +84,7 @@ const stintsData = {};
 // Starting grid data — kept at module level so seekReplay can rebuild state without a re-fetch
 let startingGridData = {};
 
-// Fetch with [Replay]-tagged logging (shared auth-aware implementation)
+// Fetch with [Replay]-tagged logging (shared implementation)
 function fetchJSON(url, retries = 4) {
   return fetchJSONShared(url, retries, "[Replay]");
 }
@@ -683,18 +678,11 @@ export async function startReplay(broadcast, stateRef) {
       console.log(
         `[Replay] Serving from SQLite archive — ${POLL_INTERVAL_MS}ms update cadence`,
       );
-    } else if (hasMQTTCredentials()) {
-      POLL_INTERVAL_MS = PAID_POLL_INTERVAL_MS;
-      REQUEST_DELAY_MS = PAID_REQUEST_DELAY_MS;
-      POLL_WINDOW_SECONDS = (PAID_POLL_INTERVAL_MS / 1000) * REPLAY_SPEED;
-      console.log(
-        `[Replay] Paid tier detected — using ${POLL_INTERVAL_MS}ms interval`,
-      );
     } else {
       POLL_INTERVAL_MS = FREE_POLL_INTERVAL_MS;
       REQUEST_DELAY_MS = FREE_REQUEST_DELAY_MS;
       POLL_WINDOW_SECONDS = (FREE_POLL_INTERVAL_MS / 1000) * REPLAY_SPEED;
-      console.log(`[Replay] Free tier — using ${POLL_INTERVAL_MS}ms interval`);
+      console.log(`[Replay] REST streaming — using ${POLL_INTERVAL_MS}ms interval`);
     }
 
     const startupDelay = () =>
