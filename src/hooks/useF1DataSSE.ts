@@ -157,8 +157,8 @@ export function useF1DataSSE({
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [proxyMode, setProxyMode] = useState<string | null>(null);
-  // True when there's a live session (mqtt-live) but the official SignalR
-  // timing feed is down — some data arrives delayed or is missing.
+  // True when the proxy is in live mode but the official SignalR feed is not
+  // connected (reconnecting, expired token) — data stops arriving.
   const [signalrDegraded, setSignalrDegraded] = useState(false);
   const [delaySyncing, setDelaySyncing] = useState(false);
   // Increments every time the stream (re)connects. A reconnect serves a fresh
@@ -207,7 +207,13 @@ export function useF1DataSSE({
   const driverListRef = useRef<
     Record<
       string,
-      { name: string; team: string; code: string; teamColor: string }
+      {
+        name: string;
+        team: string;
+        code: string;
+        teamColor: string;
+        headshotUrl: string;
+      }
     >
   >({});
 
@@ -242,10 +248,9 @@ export function useF1DataSSE({
   const qualifyingPartRef = useRef<number | undefined>(undefined);
 
   // Whether the official SignalR feed is the authoritative live position source
-  // (mqtt-live mode with SignalR connected). When true, race positions update on
-  // every change and are the correct sort key. When false (replay, live-polling,
-  // or a degraded mqtt session without SignalR), position can be stale, so we
-  // fall back to sorting by gap.
+  // (signalr-live with the feed connected). When true, race positions update on
+  // every change and are the correct sort key. When false (replay, or live with
+  // the feed down), position can be stale, so we fall back to sorting by gap.
   const signalrOwnsPositionRef = useRef(false);
 
   const processData = useCallback((data: any) => {
@@ -262,6 +267,7 @@ export function useF1DataSSE({
               team: d.team_name || null,
               code: d.name_acronym || num,
               teamColor: d.team_colour ? `#${d.team_colour}` : "",
+              headshotUrl: d.headshot_url || "",
             };
           }
         });
@@ -534,6 +540,7 @@ export function useF1DataSSE({
             team: apiInfo?.team || "Unknown",
             code: apiInfo?.code || num,
             teamColor: apiInfo?.teamColor || "",
+            headshotUrl: apiInfo?.headshotUrl || "",
           };
 
           // Tire info comes from timing entry directly
@@ -628,6 +635,7 @@ export function useF1DataSSE({
             name: driverInfo.name,
             team: driverInfo.team,
             teamColor: driverInfo.teamColor || existing?.teamColor,
+            headshotUrl: driverInfo.headshotUrl || existing?.headshotUrl,
             gap:
               entry.gap_to_leader !== undefined
                 ? formatGap(entry.gap_to_leader)
@@ -703,6 +711,7 @@ export function useF1DataSSE({
                     : (existing?.isPitOutLap ?? false))
                 : false,
             pitCount: entry.pit_count ?? existing?.pitCount ?? 0,
+            pitStop: entry.pit_stop ?? existing?.pitStop,
             retired:
               entry.retired !== undefined
                 ? entry.retired
@@ -905,7 +914,7 @@ export function useF1DataSSE({
         // Reset driver-related state so stale entries from a previous session
         // don't persist. carDataRef (location) is intentionally NOT cleared: if
         // this is a reconnect mid-session we keep last known positions so the
-        // map doesn't dump everyone to pit lane while waiting for the next MQTT
+        // map doesn't dump everyone to pit lane while waiting for the next
         // location batch. processData below will overwrite with fresh positions
         // as soon as they arrive.
         clearSessionState();
@@ -1222,10 +1231,9 @@ export function useF1DataSSE({
         .then((data) => {
           if (data.status !== "ok") return;
           setProxyMode(data.mode ?? null);
-          // SignalR is the authoritative live position source in both the MQTT
-          // hybrid (mqtt-live) and the F1-native (signalr-live) modes.
-          const signalrLive =
-            data.mode === "mqtt-live" || data.mode === "signalr-live";
+          // SignalR is the only live source, and the authoritative one for
+          // race positions.
+          const signalrLive = data.mode === "signalr-live";
           signalrOwnsPositionRef.current =
             signalrLive && data.signalrRunning === true;
           // Degraded only when we actually have a live session but SignalR

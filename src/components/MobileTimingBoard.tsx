@@ -7,6 +7,7 @@ import { TEAM_COLORS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useGapPrimary, type GapPrimary } from "@/hooks/useGapPrimary";
+import { usePitStopFlash } from "@/hooks/usePitStopFlash";
 import { Pin, Expand, Shrink, ArrowUpDown } from "lucide-react";
 
 interface Props {
@@ -135,6 +136,7 @@ function DriverRowMobile({
         : driver.gap || "–";
   const inPit = driver.inPit;
   const pitOut = !inPit && driver.isPitOutLap;
+  const stopTime = usePitStopFlash(driver.pitStop);
 
   const s1c = driver.sector1SegmentCount || 6;
   const s2c = driver.sector2SegmentCount || 6;
@@ -189,15 +191,25 @@ function DriverRowMobile({
           <span
             className={cn(
               "text-[9px] font-bold leading-none px-1 py-0.5 rounded border",
-              inPit
-                ? "text-cyan-400 border-cyan-500"
-                : pitOut
-                  ? "text-yellow-400 border-yellow-400"
-                  : "text-zinc-800 border-zinc-800",
+              stopTime
+                ? "text-red-400 border-red-500 bg-red-500/15 tracking-tighter"
+                : inPit
+                  ? "text-cyan-400 border-cyan-500"
+                  : pitOut
+                    ? "text-yellow-400 border-yellow-400"
+                    : "text-zinc-800 border-zinc-800",
             )}
-            title={inPit ? t("driver.inPit") : pitOut ? t("driver.pitOut") : undefined}
+            title={
+              stopTime
+                ? t("driver.pitStopTime", { time: stopTime })
+                : inPit
+                  ? t("driver.inPit")
+                  : pitOut
+                    ? t("driver.pitOut")
+                    : undefined
+            }
           >
-            {pitOut ? "OUT" : "PIT"}
+            {stopTime ?? (pitOut ? "OUT" : "PIT")}
           </span>
         </span>
 

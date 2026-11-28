@@ -78,7 +78,7 @@ interface TargetPosition {
 
 // GPS playback runs this far behind the newest fix, on the DATA's clock (the
 // timestamp each fix carries), never on arrival time. Arrival is useless for
-// timing: MQTT delivers ~2 Hz fixes in bursts — two 100 ms apart, then ~900 ms
+// timing: the feed delivers ~2 Hz fixes in bursts — two 100 ms apart, then ~900 ms
 // of silence — so a speed derived from arrival gaps came out several times too
 // high and the extrapolation below would fire a car around the circuit.
 const GPS_RENDER_DELAY_MS = 750;
@@ -321,7 +321,7 @@ export default function TrackMap({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // True when at least one driver has real GPS coordinates from SignalR/MQTT
+  // True when at least one driver has real GPS coordinates (SignalR Position.z)
   const hasGpsData = useMemo(
     () => drivers.some((d) => d.trackX != null && d.trackX !== 0 && d.trackY != null && d.trackY !== 0),
     [drivers],
@@ -655,7 +655,7 @@ export default function TrackMap({
         return;
       }
 
-      // Primary: GPS coordinates from OpenF1 MQTT (v1/location), ~3.7 Hz
+      // Primary: GPS coordinates (SignalR Position.z live, OpenF1 location in replay)
       if (!hasNoLocationData) {
         // Project a raw GPS coordinate onto the track polyline, returning a
         // fractional index — snapping to whole points (~15m apart) turns a
@@ -1478,7 +1478,15 @@ export default function TrackMap({
             const teamColor =
               driver.teamColor || TEAM_COLORS[driver.team] || "#666666";
             const isHovered = driver.driverNumber === hoveredDriverNumber;
-            const hasPhoto = !failedPhotos.has(driver.code);
+            // Local /drivers/<TLA>.png first (curated crops), then the
+            // official headshot from the feed, then the TLA in text.
+            const localFailed = failedPhotos.has(driver.code);
+            const photoHref = !localFailed
+              ? `/drivers/${driver.code}.png`
+              : driver.headshotUrl && !failedPhotos.has(driver.headshotUrl)
+                ? driver.headshotUrl
+                : null;
+            const hasPhoto = photoHref !== null;
 
             return (
               <g
@@ -1514,7 +1522,8 @@ export default function TrackMap({
                   <circle r={818} cy={-1400} fill="white" />
                   {hasPhoto ? (
                     <image
-                      href={`/drivers/${driver.code}.png`}
+                      key={photoHref}
+                      href={photoHref}
                       x={-818}
                       y={-2218}
                       width={1636}
@@ -1524,7 +1533,7 @@ export default function TrackMap({
                       onError={() =>
                         setFailedPhotos((prev) => {
                           const s = new Set(prev);
-                          s.add(driver.code);
+                          s.add(localFailed ? photoHref : driver.code);
                           return s;
                         })
                       }
