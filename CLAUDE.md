@@ -227,9 +227,12 @@ momento tranquilo: bandera roja, hueco entre tandas de práctica) o si la sesió
 terminó hace menos de 30 min: eso deja la clasificación final y las últimas
 radios en pantalla en vez de cortar al demo en la bandera a cuadros.
 
-"Terminó" es `feed.endMs` = el `Utc` del último `Finished`/`Finalised` de
-`SessionData.StatusSeries` (el fin **real**; en qualy, el de Q3), y si no hay,
-el `EndDate` programado. Con el programado, una sesión estirada 40 min por
+"Terminó" es `feed.endMs` = el `Utc` del último `Finished` de
+`SessionData.StatusSeries` (la bandera a cuadros, el fin **real**; en qualy, el
+de Q3), y si no hay, el `EndDate` programado. Ni `Finalised` (resultados
+confirmados) ni `Ends` (el feed cierra la sesión): en FP3 de Lusail 2026
+llegaron `Finished` 15:30:00, `Finalised` 15:36:37 y `Ends` 15:55:00, y contar
+desde `Ends` retuvo la sesión hasta las 16:25. Con el programado, una sesión estirada 40 min por
 lluvia cortaba al demo apenas se finalizaba. Contar desde un timestamp del feed,
 y no desde que se vio `over`, es lo que evita retener 30 min una sesión vieja
 al arrancar entre sesiones (el feed sigue sirviendo el `SessionInfo` de la

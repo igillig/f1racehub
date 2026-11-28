@@ -204,59 +204,72 @@ function parseTimeDiff(value) {
  *                              Snapshots are treated as authoritative: an absent InPit
  *                              field means the car is NOT in the pit lane.
  */
+/**
+ * Qualifying segment from a SessionPart value — 1=Q1/SQ1, 2=Q2/SQ2, 3=Q3/SQ3.
+ *
+ * Fed from two topics. TimingData used to carry SessionPart at its top level,
+ * but in 2026 it doesn't (Lusail Qualifying: not in the snapshot nor in any
+ * delta); TopThree does. Without it the header showed only "Qualifying" and
+ * the elimination zone (which needs the part) never turned red.
+ *
+ * Returns true when the state changed.
+ */
+function applySessionPart(rawPart) {
+  if (rawPart == null || !currentStateRef?.session) return false;
+  const part = parseInt(rawPart, 10);
+  if (isNaN(part) || part < 1) return false;
+  const prevPart = currentStateRef.session.qualifying_part ?? 0;
+  if (part === prevPart) return false;
+  currentStateRef.session.qualifying_part = part;
+  // SessionPart only arrives in Qualifying/Sprint Qualifying. If the stored
+  // session name is from a prior session (e.g. "Practice 3"), correct it now
+  // so the frontend doesn't show "Practice 3 · Q2".
+  const storedType = (currentStateRef.session.session_type ?? "").toLowerCase();
+  if (!storedType.includes("qualifying")) {
+    const oldName = currentStateRef.session.session_name;
+    currentStateRef.session.session_type = "Qualifying";
+    currentStateRef.session.session_name = "Qualifying";
+    console.log(
+      `[signalr] SessionPart received but session was "${oldName}" — corrected to Qualifying`,
+    );
+  }
+  // When advancing to a new qualifying segment, wipe all per-lap timing so
+  // stale Q1/Q2 times don't bleed into the new segment's leaderboard. Not on
+  // the first part we learn of (prevPart 0): connecting mid-segment, TopThree's
+  // snapshot can land after TimingData's and would erase the current times.
+  if (prevPart > 0 && part > prevPart && currentStateRef.timing) {
+    for (const entry of Object.values(currentStateRef.timing)) {
+      entry.best_lap = null;
+      entry.last_lap = null;
+      entry.last_lap_is_pb = false;
+      entry.sector_1 = null;
+      entry.sector_2 = null;
+      entry.sector_3 = null;
+      entry.best_sector_1 = null;
+      entry.best_sector_2 = null;
+      entry.best_sector_3 = null;
+      entry.segments_1 = [];
+      entry.segments_2 = [];
+      entry.segments_3 = [];
+      entry.gap_to_leader = null;
+      entry.interval = null;
+    }
+    // Also clear the CHEQUERED flag — the end-of-segment flag must not
+    // persist into the next segment while waiting for SignalR's GREEN update.
+    currentStateRef.track_status = { flag: "GREEN" };
+    console.log(
+      `[signalr] Qualifying part advanced to Q${part} — timing data and track status cleared`,
+    );
+  }
+  return true;
+}
+
 function processTimingData(data, isSnapshot = false) {
   if (!currentStateRef || !data?.Lines) return;
 
   let changed = false;
 
-  // SessionPart — 1=Q1/SQ1, 2=Q2/SQ2, 3=Q3/SQ3
-  // SignalR sends this at the top level of TimingData when a new part starts.
-  if (data.SessionPart != null && currentStateRef.session) {
-    const part = parseInt(data.SessionPart, 10);
-    if (!isNaN(part)) {
-      const prevPart = currentStateRef.session.qualifying_part ?? 0;
-      currentStateRef.session.qualifying_part = part;
-      // SessionPart only arrives in Qualifying/Sprint Qualifying. If the stored
-      // session name is from a prior session (e.g. "Practice 3"), correct it now
-      // so the frontend doesn't show "Practice 3 · Q2".
-      const storedType = (currentStateRef.session.session_type ?? "").toLowerCase();
-      if (!storedType.includes("qualifying")) {
-        const oldName = currentStateRef.session.session_name;
-        currentStateRef.session.session_type = "Qualifying";
-        currentStateRef.session.session_name = "Qualifying";
-        console.log(
-          `[signalr] SessionPart received but session was "${oldName}" — corrected to Qualifying`,
-        );
-      }
-      // When advancing to a new qualifying segment, wipe all per-lap timing so
-      // stale Q1/Q2 times don't bleed into the new segment's leaderboard.
-      if (part > prevPart && currentStateRef.timing) {
-        for (const entry of Object.values(currentStateRef.timing)) {
-          entry.best_lap = null;
-          entry.last_lap = null;
-          entry.last_lap_is_pb = false;
-          entry.sector_1 = null;
-          entry.sector_2 = null;
-          entry.sector_3 = null;
-          entry.best_sector_1 = null;
-          entry.best_sector_2 = null;
-          entry.best_sector_3 = null;
-          entry.segments_1 = [];
-          entry.segments_2 = [];
-          entry.segments_3 = [];
-          entry.gap_to_leader = null;
-          entry.interval = null;
-        }
-        // Also clear the CHEQUERED flag — the end-of-segment flag must not
-        // persist into the next segment while waiting for SignalR's GREEN update.
-        currentStateRef.track_status = { flag: "GREEN" };
-        console.log(
-          `[signalr] Qualifying part advanced to Q${part} — timing data and track status cleared`,
-        );
-      }
-      changed = true;
-    }
-  }
+  if (applySessionPart(data.SessionPart)) changed = true;
 
   for (const [driverNum, driverData] of Object.entries(data.Lines)) {
     if (!driverData || typeof driverData !== "object") continue;
@@ -622,7 +635,7 @@ let f1SessionPath = "";
 // here. SessionInfo deltas are partial, so they get merged, not replaced.
 let lastSessionInfo = null;
 let lastSessionStatus = "";
-// UTC ms of the newest "Finished"/"Finalised" in SessionData — see latestFinishedMs().
+// UTC ms of the newest "Finished" (chequered flag) in SessionData — see latestFinishedMs().
 let lastFinishedMs = null;
 
 function processSessionInfo(data) {
@@ -701,9 +714,13 @@ const FEED_POST_SESSION_MS = 30 * 60_000;
 // slot (a race may run up to 3 h of total time). Past that, a "Started" is a
 // status that never got closed, not a session.
 const FEED_MAX_OVERRUN_MS = 3 * 60 * 60_000;
-// SessionStatus values that mark the session (or, in Qualifying, a segment) as
-// finished. The newest one's timestamp is when the session really ended.
-const FEED_STATUS_FINISHED = new Set(["Finished", "Finalised", "Ends"]);
+// The chequered flag: "Finished" marks the session (or, in Qualifying, a
+// segment) as finished, so the newest one is when the session really ended.
+// Not "Finalised" (results confirmed, ~6 min later) nor "Ends" (the feed
+// closing the session, ~25 min later) — verified at Lusail FP3 2026:
+// Finished 15:30:00, Finalised 15:36:37, Ends 15:55:00. Counting the grace
+// from "Ends" held the finished session on screen until 16:25.
+const FEED_STATUS_FINISHED = new Set(["Finished"]);
 
 /** "-08:00:00" → -28_800_000. Returns 0 for anything unparseable. */
 function offsetToMs(offset) {
@@ -743,7 +760,7 @@ function processSessionData(data) {
 }
 
 /**
- * When the newest "Finished"/"Finalised" in a SessionData payload happened
+ * When the newest "Finished" in a SessionData payload happened
  * (UTC ms), or null. This is the session's *real* end, which is what the post-
  * session grace counts from: a session stretched 40 min by rain ends 40 min
  * after its scheduled EndDate. In Qualifying every segment break is a
@@ -1209,6 +1226,14 @@ function handleFeedMessage(topic, data, isSnapshot = false) {
   else if (topic === "Position.z")      processPosition(data);
   else if (topic === "CarData.z")       processCarData(data);
   else if (topic === "PitStopSeries")   processPitStopSeries(data);
+  else if (topic === "TopThree") {
+    // Only SessionPart: the podium lines duplicate TimingData. Ignored in a
+    // Race/Sprint, where a part would mislabel the session as Qualifying.
+    const type = currentStateRef?.session?.session_type ?? "";
+    if (!/^(race|sprint)$/i.test(type) &&
+        applySessionPart(data?.SessionPart) && broadcastFn)
+      broadcastFn("update", currentStateRef);
+  }
   // SessionData stays out of the SSE state (the frontend derives liveness from
   // session.date_end, which SessionInfo covers), but its status series is what
   // getFeedLiveness() reads to tell a quiet live session from a dead feed.
