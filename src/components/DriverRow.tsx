@@ -486,8 +486,15 @@ export default function DriverRow({
           {driver.lastLap || EMPTY_TIME}
         </div>
         <div
-          className="text-xs text-zinc-500 font-f1 mt-0.5 tracking-tight"
-          title={t("driver.bestLapTime")}
+          className={cn(
+            "text-xs font-f1 mt-0.5 tracking-tight",
+            driver.bestLapOverallFastest ? "text-f1-purple" : "text-zinc-500",
+          )}
+          title={
+            driver.bestLapOverallFastest
+              ? t("driver.sessionFastest")
+              : t("driver.bestLapTime")
+          }
         >
           {driver.bestLap || EMPTY_TIME}
         </div>

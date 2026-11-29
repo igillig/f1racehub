@@ -495,18 +495,30 @@ export function useF1DataSSE({
       const timingData = timingRef.current;
       if (Object.keys(timingData).length === 0) return;
 
-      // Update session fastest lap tracking before building drivers
+      // Session fastest lap = the lowest personal best on the board. It used to
+      // be the lowest last_lap *seen since the page loaded*, so anyone who
+      // joined after the fastest lap was set (or reconnected) got the wrong
+      // driver in purple — Lusail 2026: #3's 1:26.503 never shown, #81's
+      // 1:26.533 painted instead. best_lap comes from the feed's BestLapTime,
+      // complete in every snapshot. The feed's own OverallFastest flag is no
+      // substitute: it arrives as a loose delta and is never cleared.
+      // Knocked-out drivers are left out: in Q2/Q3 their best is from an
+      // earlier part, which is not this part's benchmark.
+      sessionFastestLapRef.current = Infinity;
+      sessionFastestDriverRef.current = null;
       Object.entries(timingData).forEach(([num, entry]: [string, any]) => {
-        const lastLap = entry?.last_lap;
-        if (
-          lastLap != null &&
-          lastLap > 0 &&
-          lastLap < sessionFastestLapRef.current
-        ) {
-          sessionFastestLapRef.current = lastLap;
+        const best = entry?.best_lap;
+        if (entry?.knocked_out) return;
+        if (best != null && best > 0 && best < sessionFastestLapRef.current) {
+          sessionFastestLapRef.current = best;
           sessionFastestDriverRef.current = num;
         }
       });
+      const sessionFastest = sessionFastestLapRef.current;
+      // Lap times are parsed from the same feed strings, but replay ones are
+      // floats from OpenF1; compare with a margin well below a thousandth.
+      const sameLap = (a: unknown, b: number) =>
+        typeof a === "number" && a > 0 && Math.abs(a - b) < 0.0005;
 
       // Compute overall session-best sector times across all drivers (for purple highlighting)
       const overallBestSectors = { s1: Infinity, s2: Infinity, s3: Infinity };
@@ -648,8 +660,20 @@ export function useF1DataSSE({
               entry.last_lap !== undefined
                 ? formatLapTime(entry.last_lap)
                 : (existing?.lastLap ?? ""),
-            lastLapPersonalBest: entry.last_lap_is_pb || false,
-            lastLapOverallFastest: num === sessionFastestDriverRef.current,
+            // The live feed never sets last_lap_is_pb (only replay does), so
+            // a last lap equal to the driver's best is the personal best.
+            lastLapPersonalBest:
+              entry.last_lap_is_pb === true ||
+              (typeof entry.best_lap === "number" &&
+                sameLap(entry.last_lap, entry.best_lap)),
+            // Purple only while the last lap IS the fastest one — the driver
+            // holding it shows white again on their next, slower lap.
+            lastLapOverallFastest:
+              num === sessionFastestDriverRef.current &&
+              sameLap(entry.last_lap, sessionFastest),
+            bestLapOverallFastest:
+              num === sessionFastestDriverRef.current &&
+              sameLap(entry.best_lap, sessionFastest),
             bestLap:
               entry.best_lap !== undefined
                 ? formatLapTime(entry.best_lap)

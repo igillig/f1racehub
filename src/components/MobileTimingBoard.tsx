@@ -45,16 +45,6 @@ const HEADER_BLOCK_H = 52;
  * carries the best lap on those phones instead. */
 const BEST_LAP_COL = "hidden min-[390px]:block w-[56px] flex-shrink-0 text-right pr-1.5";
 
-/** "1:23.456" → ms; Infinity when there is no time yet. */
-function lapTimeToMs(lapTime?: string): number {
-  if (!lapTime || lapTime === "---") return Infinity;
-  const parts = lapTime.split(/[:.]/).map(Number);
-  if (parts.some(Number.isNaN)) return Infinity;
-  if (parts.length === 3) return parts[0] * 60000 + parts[1] * 1000 + parts[2];
-  if (parts.length === 2) return parts[0] * 1000 + parts[1];
-  return Infinity;
-}
-
 const TIRE_IMAGES: Record<string, string> = {
   soft:         "/images/tires/soft.svg",
   medium:       "/images/tires/medium.svg",
@@ -351,13 +341,9 @@ export default function MobileTimingBoard({
     return active - 6 + 1;
   })();
 
-  // Purple on the session's fastest lap, as on the broadcast.
-  const fastestLapMs = drivers.reduce(
-    (best, d) => Math.min(best, lapTimeToMs(d.bestLap)),
-    Infinity,
-  );
-  const hasFastestLap = (d: Driver) =>
-    fastestLapMs !== Infinity && lapTimeToMs(d.bestLap) === fastestLapMs;
+  // Purple on the session's fastest lap, as on the broadcast. Decided in
+  // useF1DataSSE so desktop and mobile agree (knocked-out drivers excluded).
+  const hasFastestLap = (d: Driver) => d.bestLapOverallFastest === true;
 
   const toggleExpand = (num: string) => {
     setExpandedDriver((prev) => (prev === num ? null : num));
