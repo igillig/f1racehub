@@ -26,10 +26,10 @@ import {
   pruneStaleRadios,
 } from "./state-utils.js";
 
-// Session key — resolved at startup: latest race from OpenF1 > env var override > Baku 2024
+// Resolved by resolveSessionKey() on every start.
 let SESSION_KEY = 0;
 const ENV_SESSION_KEY = parseInt(process.env.REPLAY_SESSION_KEY || "0");
-let CIRCUIT_KEY = null; // Loaded from API at startup
+let CIRCUIT_KEY = null;
 // Race distance of the session being replayed. Zero means "unknown": the
 // frontend hides the lap counter rather than show a made-up denominator.
 // Resolved per session in fetchSessionInfo().
@@ -64,7 +64,6 @@ const REPLAY_END_BUFFER_MS = 60_000;
 // (e.g. before a loop restart) stops scheduling itself.
 let replayGeneration = 0;
 
-// State
 let replayInterval = null;
 let broadcastFn = null;
 let currentStateRef = null;
@@ -84,7 +83,6 @@ const stintsData = {};
 // Starting grid data — kept at module level so seekReplay can rebuild state without a re-fetch
 let startingGridData = {};
 
-// Fetch with [Replay]-tagged logging (shared implementation)
 function fetchJSON(url, retries = 4) {
   return fetchJSONShared(url, retries, "[Replay]");
 }
@@ -426,7 +424,6 @@ async function fetchTimeWindow(sessionKey, startTime, endTime) {
   return { positions, intervals, laps, locations, raceControl, teamRadio };
 }
 
-// Build initial state structure
 function buildInitialState(session, drivers, startingGrid) {
   const state = {
     session: {
@@ -470,7 +467,7 @@ function buildInitialState(session, drivers, startingGrid) {
   return state;
 }
 
-// Process fetched data and update state
+/** Apply one time window of rows to the state. */
 function processData(data, state) {
   const { positions, intervals, laps, locations, raceControl, teamRadio } =
     data;
@@ -626,7 +623,6 @@ function processData(data, state) {
   return state;
 }
 
-// Start the replay
 export async function startReplay(broadcast, stateRef) {
   if (replayStarted) {
     console.log("[Replay] Already running");
@@ -750,10 +746,7 @@ function scheduleNextPoll(gen) {
     try {
       await pollAndBroadcast();
     } catch (err) {
-      // One bad cycle (a REST error, a malformed row) must not take the chain
-      // down with it. Nothing supervises this loop, so a throw here used to
-      // freeze the replay where it stood — including before the end-of-data
-      // check that loops it back to the start.
+      // One bad cycle must not end the chain: nothing else restarts it.
       console.error("[Replay] Poll cycle failed:", err.message);
     }
     scheduleNextPoll(gen);
@@ -773,7 +766,6 @@ function retryStartReplay(broadcast, stateRef, attempt = 0) {
   timer.unref?.();
 }
 
-// Poll for new data and broadcast
 async function pollAndBroadcast() {
   if (!replayStarted) return;
 
@@ -863,24 +855,12 @@ async function pollAndBroadcast() {
     utc: new Date().toISOString(),
   };
 
-  // Broadcast update
-  broadcastFn("update", {
-    session: currentStateRef.session,
-    drivers: currentStateRef.drivers,
-    timing: currentStateRef.timing,
-    location: currentStateRef.location,
-    lap_count: currentStateRef.lap_count,
-    track_status: currentStateRef.track_status,
-    race_control_messages: currentStateRef.race_control_messages,
-    team_radio: currentStateRef.team_radio,
-    clock: currentStateRef.clock,
-  });
+  // server.js flushes currentState itself; the payload is not read.
+  broadcastFn("update", currentStateRef);
 
-  // Update last poll time
   lastPollTime = windowEnd;
 }
 
-// Stop replay
 export function stopReplay() {
   if (replayInterval) {
     clearTimeout(replayInterval);
@@ -903,12 +883,10 @@ export function stopReplay() {
   console.log("[Replay] Replay stopped");
 }
 
-// Check if replay is running
 export function isReplayRunning() {
   return replayStarted;
 }
 
-// True when the running replay serves from the local SQLite archive
 export function isReplayUsingDB() {
   return replayStarted && dbMode;
 }

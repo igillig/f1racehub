@@ -56,15 +56,9 @@ export function getDB() {
     );
     CREATE INDEX IF NOT EXISTS idx_events_lookup
       ON session_events (session_key, topic, ts);
-    -- Speech-to-text for team radio clips, keyed by the clip URL so a replay
-    -- loop (or a restart) never pays to transcribe the same audio twice.
-    -- Not touched by the session retention prune: it is tiny and the clips
-    -- outlive the archived session they belong to.
-    -- Last good OpenF1 REST bodies, keyed by path+query. OpenF1 answers 401
-    -- for its whole REST API while a session is live, and 5xx when it wobbles,
-    -- which left the landing with "Calendario no disponible". The in-memory
-    -- cache in server.js covers a running proxy; this table covers a restart.
-    -- Not touched by the session retention prune (pruneOpenF1Cache handles it).
+    -- Last good OpenF1 REST bodies, keyed by path+query, so a restarted proxy
+    -- can still answer while OpenF1 is down or locked (401 during sessions).
+    -- Pruned by pruneOpenF1Cache, not by the session retention.
     CREATE TABLE IF NOT EXISTS openf1_cache (
       key TEXT PRIMARY KEY,
       pathname TEXT NOT NULL,
@@ -73,6 +67,8 @@ export function getDB() {
     );
     CREATE INDEX IF NOT EXISTS idx_openf1_cache_path
       ON openf1_cache (pathname, ts DESC);
+    -- Speech-to-text per team radio clip, keyed by URL so a replay loop or a
+    -- restart never pays twice. Not touched by the session retention.
     CREATE TABLE IF NOT EXISTS radio_transcripts (
       url TEXT PRIMARY KEY,
       session_key INTEGER,
@@ -268,8 +264,8 @@ export function newestCompleteSession() {
 }
 
 // ── SignalR event archive ─────────────────────────────────────────────────────
-// Reuses session_events with topic prefixed "signalr:" so OpenF1 and SignalR
-// rows coexist in the same table and the same window-query path works for both.
+// Reuses session_events with topic prefixed "signalr:", so the rows go away
+// with the session they belong to when it is pruned.
 
 let _insertSignalR = null;
 function insertSignalRStmt() {
@@ -282,20 +278,6 @@ function insertSignalRStmt() {
 
 export function insertSignalREvent(sessionKey, topic, ts, payload) {
   insertSignalRStmt().run(sessionKey, `signalr:${topic}`, ts, payload);
-}
-
-// Time-windowed query for SignalR events — same API as getTopicWindow
-export function getSignalRWindow(sessionKey, topic, start, end) {
-  const s = start instanceof Date ? start.getTime() : start;
-  const e = end instanceof Date ? end.getTime() : end;
-  return getDB()
-    .prepare(
-      `SELECT payload FROM session_events
-       WHERE session_key = ? AND topic = ? AND ts >= ? AND ts < ?
-       ORDER BY ts ASC`,
-    )
-    .all(sessionKey, `signalr:${topic}`, s, e)
-    .map((r) => JSON.parse(r.payload));
 }
 
 // ── Team radio transcripts ────────────────────────────────────────────────────

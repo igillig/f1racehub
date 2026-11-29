@@ -45,18 +45,6 @@ export function updateBestLap(entry, lapDuration, isPitOutLap) {
   return false;
 }
 
-/** Whether a driver is inside a pit lane time window. */
-export function getPitWindowStatus(pitDate, laneDuration) {
-  if (!pitDate || !laneDuration) return { in_pit: false, remaining_ms: 0 };
-  const entryMs = new Date(pitDate).getTime();
-  const exitMs = entryMs + laneDuration * 1000;
-  const now = Date.now();
-  if (now >= entryMs && now <= exitMs) {
-    return { in_pit: true, remaining_ms: exitMs - now };
-  }
-  return { in_pit: false, remaining_ms: 0 };
-}
-
 /** Race control flag string to track_status, or null if it maps to neither. */
 export function flagToTrackStatus(flag) {
   const f = (flag || "").toUpperCase();
@@ -84,12 +72,9 @@ export function detectSafetyCar(message) {
 
 /**
  * Queue a GPS fix for the next SSE flush. `state.location[num]` keeps only the
- * newest fix, and sources publish faster than the proxy flushes (~3.7 Hz vs
- * 100 ms), so ~45% of the stream was overwritten before leaving the proxy and
- * the map interpolated across ~800 ms holes.
- *
- * server.js drains these after every flush; the cap bounds them when no client
- * is connected.
+ * newest fix, which would drop ~45% of the stream between flushes and leave
+ * the map interpolating across holes. server.js drains these after every
+ * flush; the cap bounds them when nothing drains.
  */
 const LOCATION_QUEUE_MAX = 12; // ~3 s at 3.7 Hz
 
@@ -107,12 +92,9 @@ export function queueLocationFix(state, num, x, y, t) {
 }
 
 /**
- * Merge an OpenF1 minisector array into state rather than replacing it.
- *
- * OpenF1 sends `null` for the first minisector of sector 1 (188 of 316 rows in
- * the archived Singapore sprint; never at any other index). Copying wholesale
- * blanked that bar permanently, since the official feed never resets segment 0
- * of sector 1 at the line. A hole means "no news", not "not driven".
+ * Merge an OpenF1 minisector array (replay) into state rather than replacing
+ * it. OpenF1 sends `null` for the first minisector of sector 1 in most lap
+ * rows; a hole means "no news", not "not driven".
  */
 export function mergeSegments(existing, incoming) {
   if (!Array.isArray(incoming) || incoming.length === 0) return existing;
@@ -130,27 +112,9 @@ export function mergeSegments(existing, incoming) {
 }
 
 /**
- * Reset sector 1 for a new lap, keeping segment 0: the car is already inside it
- * at the line, and the feed never sends a Status 0 reset for that one. Same
- * length out, so the bar count does not flicker.
- */
-export function keepFirstSegment(segments) {
-  if (!Array.isArray(segments) || segments.length === 0) return [];
-  const reset = new Array(segments.length).fill(0);
-  if (segments[0] != null) reset[0] = segments[0];
-  return reset;
-}
-
-/**
- * Drop team radio clips that belong to an earlier session.
- *
- * Two ways they get in: OpenF1's `session_key=latest` lags at the start of a
- * weekend session, so the historical REST load can pull the previous session's
- * radios; and `currentState.team_radio` survives a session rolling over, so
- * yesterday's qualifying clips sit at the bottom of the list all race.
- *
- * 10 minutes of slack before `date_start` — the feed carries installation-lap
- * and grid chatter from just before the session officially opens.
+ * Drop team radio clips from an earlier session (`currentState.team_radio`
+ * survives a session rolling over). 10 minutes of slack before `date_start`
+ * for installation-lap and grid chatter.
  */
 export function pruneStaleRadios(state) {
   const start = state?.session?.date_start;
@@ -169,16 +133,9 @@ export function pruneStaleRadios(state) {
 }
 
 /**
- * Normalise a timestamp coming off the F1 SignalR feed to a real UTC instant.
- *
- * The feed sends some stamps bare — "2026-11-08T17:27:34" with no zone — and
- * both JS and the browser read a bare stamp as LOCAL time. In UTC-3 that puts
- * every race control message three hours in the future, so it always looked
- * newer than the newest team radio clip and the alert strip under the map
- * never showed a radio. Times rendered from those stamps were off by the
- * viewer's offset too.
- *
- * No-op when the stamp already carries "Z" or an explicit offset.
+ * Normalise a SignalR timestamp to a real UTC instant. The feed sends some
+ * stamps bare ("2026-11-08T17:27:34"), which JS reads as LOCAL time. No-op
+ * when the stamp already carries "Z" or an explicit offset.
  */
 export function toUtcISO(value) {
   if (typeof value !== "string" || value === "") return value;

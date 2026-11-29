@@ -9,9 +9,10 @@ import {
   TireInfo,
   WeatherData,
   RadioCapture,
-  RadioSegment,
   RaceControlMessage,
   CarData,
+  OpenF1TimingEntry,
+  ProxyState,
 } from "@/types/f1";
 import { CIRCUIT_TO_COUNTRY } from "@/lib/constants";
 import { createServerClock } from "@/lib/serverClock";
@@ -20,8 +21,8 @@ import {
   type StreamEventName,
 } from "@/lib/frameQueue";
 
-// Use NEXT_PUBLIC_PROXY_URL if set (preferred — direct connection, no Next.js rewrite needed).
-// Falls back to /api/proxy (Next.js rewrite) for backwards compatibility.
+// The browser goes through the Next.js rewrite (/api/proxy); the proxy itself
+// is not exposed, so NEXT_PUBLIC_PROXY_URL stays empty in production.
 const PROXY_URL =
   process.env.NEXT_PUBLIC_PROXY_URL ||
   (typeof window !== "undefined"
@@ -225,7 +226,7 @@ export function useF1DataSSE({
   // actually changed (~1 of 22 per frame), so the update alone is not a picture
   // of the session: session-wide values like the best sector times, and the
   // driver rows themselves, have to be built from the accumulated state.
-  const timingRef = useRef<Record<string, Record<string, unknown>>>({});
+  const timingRef = useRef<Record<string, Partial<OpenF1TimingEntry>>>({});
 
   // Session-wide max segment counts so all drivers show the same bar count
   const maxSegCounts = useRef<{ s1: number; s2: number; s3: number }>({
@@ -253,18 +254,18 @@ export function useF1DataSSE({
   // the feed down), position can be stale, so we fall back to sorting by gap.
   const signalrOwnsPositionRef = useRef(false);
 
-  const processData = useCallback((data: any) => {
+  const processData = useCallback((data: ProxyState) => {
     if (!data) return;
 
     try {
       // ── 1. Driver info cache ─────────────────────────────────────────────
       const driversData = data.drivers;
       if (driversData && typeof driversData === "object") {
-        Object.entries(driversData).forEach(([num, d]: [string, any]) => {
+        Object.entries(driversData).forEach(([num, d]) => {
           if (d && typeof d === "object") {
             driverListRef.current[num] = {
               name: d.full_name || `Driver ${num}`,
-              team: d.team_name || null,
+              team: d.team_name || "",
               code: d.name_acronym || num,
               teamColor: d.team_colour ? `#${d.team_colour}` : "",
               headshotUrl: d.headshot_url || "",
@@ -276,7 +277,7 @@ export function useF1DataSSE({
       // ── 2. Location cache ───────────────────────────────────────────────
       const locationData = data.location;
       if (locationData && typeof locationData === "object") {
-        Object.entries(locationData).forEach(([num, loc]: [string, any]) => {
+        Object.entries(locationData).forEach(([num, loc]) => {
           if (loc?.x !== undefined && loc?.y !== undefined) {
             carDataRef.current[num] = { x: loc.x, y: loc.y, t: loc.t };
           }
@@ -382,16 +383,16 @@ export function useF1DataSSE({
       if (Array.isArray(teamRadioData) && teamRadioData.length > 0) {
         setTeamRadios((prev) => {
           const newCaptures: RadioCapture[] = teamRadioData
-            .filter((r: any) => r?.recording_url)
-            .map((r: any) => ({
+            .filter((r) => r?.recording_url)
+            .map((r) => ({
               utc: r.date,
               racingNumber: String(r.driver_number),
-              path: r.recording_url, // already a full URL from OpenF1
+              path: r.recording_url,
               transcript: str(r.transcript),
               transcriptEn: str(r.transcript_en),
               transcriptEs: str(r.transcript_es),
               transcriptSegments: Array.isArray(r.transcript_segments)
-                ? (r.transcript_segments as RadioSegment[])
+                ? r.transcript_segments
                 : undefined,
             }));
           // Merge by clip URL instead of first-wins: a transcript arrives on
@@ -419,10 +420,8 @@ export function useF1DataSSE({
                 : capture,
             );
           }
-          // Clips from the session before this one: OpenF1's `latest` lags
-          // at session start, so the historical load can pull yesterday's
-          // qualifying radios, and a tab left open across a session rollover
-          // keeps them on screen for the whole race.
+          // Clips from the session before this one: a tab left open across a
+          // session rollover would keep them on screen for the whole race.
           const cutoff = sessionStartRef.current;
           const unique = Array.from(byPath.values()).filter((c) => {
             if (!cutoff) return true;
@@ -441,16 +440,16 @@ export function useF1DataSSE({
       if (Array.isArray(raceControlData) && raceControlData.length > 0) {
         setRaceControlMessages((prev) => {
           const newMessages: RaceControlMessage[] = raceControlData
-            .filter((m: any) => m?.message)
-            .map((m: any) => ({
+            .filter((m) => m?.message)
+            .map((m) => ({
               utc: m.date,
               message: m.message,
               category: m.category,
-              flag: m.flag,
-              lap: m.lap_number,
+              flag: m.flag ?? undefined,
+              lap: m.lap_number ?? undefined,
               driverNumber:
                 m.driver_number != null ? String(m.driver_number) : undefined,
-              sector: m.sector,
+              sector: m.sector ?? undefined,
             }));
           const merged = [...newMessages, ...prev];
           const unique = merged.filter(
@@ -469,15 +468,13 @@ export function useF1DataSSE({
       // ── 9. Car telemetry ────────────────────────────────────────────────────
       const carDataRaw = data.car_data;
       if (carDataRaw && typeof carDataRaw === "object") {
-        setCarData(carDataRaw as Record<string, CarData>);
+        setCarData(carDataRaw);
       }
 
       // Every GPS fix the proxy queued since its last flush, per driver. The
       // single `location` slot only carries the newest one; these are the full
       // stream, and the track map needs them to interpolate without holes.
-      const locationFixes = data.location_fixes as
-        | Record<string, { x: number; y: number; t: number }[]>
-        | undefined;
+      const locationFixes = data.location_fixes;
 
       // ── 10. Timing data → drivers ─────────────────────────────────────────
       // Merge this update's drivers into the accumulated timing, then work from
@@ -486,27 +483,20 @@ export function useF1DataSSE({
       // track map receives its GPS fixes.
       if (data.timing) {
         Object.entries(data.timing).forEach(([num, entry]) => {
-          timingRef.current[num] = {
-            ...timingRef.current[num],
-            ...(entry as Record<string, unknown>),
-          };
+          timingRef.current[num] = { ...timingRef.current[num], ...entry };
         });
       }
       const timingData = timingRef.current;
       if (Object.keys(timingData).length === 0) return;
 
-      // Session fastest lap = the lowest personal best on the board. It used to
-      // be the lowest last_lap *seen since the page loaded*, so anyone who
-      // joined after the fastest lap was set (or reconnected) got the wrong
-      // driver in purple — Lusail 2026: #3's 1:26.503 never shown, #81's
-      // 1:26.533 painted instead. best_lap comes from the feed's BestLapTime,
-      // complete in every snapshot. The feed's own OverallFastest flag is no
-      // substitute: it arrives as a loose delta and is never cleared.
-      // Knocked-out drivers are left out: in Q2/Q3 their best is from an
-      // earlier part, which is not this part's benchmark.
+      // Session fastest lap = the lowest personal best on the board, not the
+      // lowest lap seen since page load (wrong for anyone who joined late or
+      // reconnected). The feed's OverallFastest flag is no substitute: it
+      // arrives as a loose delta and is never cleared. Knocked-out drivers are
+      // left out: their best is from an earlier qualifying part.
       sessionFastestLapRef.current = Infinity;
       sessionFastestDriverRef.current = null;
-      Object.entries(timingData).forEach(([num, entry]: [string, any]) => {
+      Object.entries(timingData).forEach(([num, entry]) => {
         const best = entry?.best_lap;
         if (entry?.knocked_out) return;
         if (best != null && best > 0 && best < sessionFastestLapRef.current) {
@@ -522,7 +512,7 @@ export function useF1DataSSE({
 
       // Compute overall session-best sector times across all drivers (for purple highlighting)
       const overallBestSectors = { s1: Infinity, s2: Infinity, s3: Infinity };
-      Object.values(timingData).forEach((entry: any) => {
+      Object.values(timingData).forEach((entry) => {
         if (
           entry.best_sector_1 != null &&
           entry.best_sector_1 < overallBestSectors.s1
@@ -543,7 +533,7 @@ export function useF1DataSSE({
       setDrivers((prev) => {
         const driversMap = new Map(prev.map((d) => [d.driverNumber, d]));
 
-        Object.entries(timingData).forEach(([num, entry]: [string, any]) => {
+        Object.entries(timingData).forEach(([num, entry]) => {
           const existing = driversMap.get(num);
 
           const apiInfo = driverListRef.current[num];
@@ -772,8 +762,8 @@ export function useF1DataSSE({
           sessionTypeRef.current?.includes("Practice") ||
           sessionTypeRef.current?.includes("Qualifying");
 
-        // If OpenF1 has returned a session driver list, use it as the authority.
-        // This prevents stale drivers from a previous session (e.g. replay) from showing up.
+        // The session's driver list is the authority: it keeps drivers from a
+        // previous session (e.g. the demo) from lingering in the table.
         const sessionDriverNums = Object.keys(driverListRef.current);
         if (sessionDriverNums.length > 0) {
           for (const num of Array.from(driversMap.keys())) {
@@ -803,13 +793,10 @@ export function useF1DataSSE({
               if (timeB === Infinity) return -1;
               return timeA - timeB;
             } else {
-              // Race/Sprint: sort by gap_to_leader when available — it is
-              // self-consistent because gap and interval come from the same
-              // API call. The position field can lag or disagree with gap data
-              // (OpenF1 /v1/position only fires on changes, so a stale position
-              // event can place a driver ahead of someone with a smaller gap).
-              // Fall back to position only when gap data hasn't arrived yet
-              // (early laps, first poll window).
+              // Race/Sprint without the live feed (replay): sort by gap, which
+              // is self-consistent, and fall back to position only when gap
+              // data hasn't arrived yet. Replay positions come from OpenF1
+              // /v1/position, which only fires on changes and lags.
               const parseGap = (g: string) => {
                 if (!g) return 0; // leader (empty string = 0 gap)
                 if (g.toUpperCase().includes("LAP")) {
@@ -932,7 +919,7 @@ export function useF1DataSSE({
         return;
       }
 
-      const data = JSON.parse(frame.raw);
+      const data: ProxyState = JSON.parse(frame.raw);
 
       if (frame.event === "initial") {
         // Reset driver-related state so stale entries from a previous session
@@ -969,6 +956,12 @@ export function useF1DataSSE({
   const connect = useCallback(() => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
+    }
+    // onerror may already have a reconnect scheduled. Without this, a connect
+    // from the stale watchdog is torn down by that pending one 5 s later.
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
     }
 
     // Bump the epoch before the snapshot arrives, so playback state that keeps

@@ -159,9 +159,10 @@ const cacheOpts = {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// The proxy forwards these with the paid-tier token (OPENF1_PASSTHROUGH in
-// proxy/server.js). Only reachable server-side, which is where every calendar
-// fetch happens.
+// The proxy passes these through to OpenF1 with a persisted cache
+// (OPENF1_PASSTHROUGH in proxy/server.js), so it can still answer with the
+// last good body while OpenF1 is locked or down. Only reachable server-side,
+// which is where every calendar fetch happens.
 const PROXY_PASSTHROUGH = ["meetings", "sessions"];
 
 const proxyBase = () =>
@@ -177,7 +178,7 @@ const proxyBase = () =>
 let proxyPinnedUntil = 0;
 const PROXY_PIN_MS = 10 * 60 * 1000;
 
-/** The same read through the proxy, which has the credentials. */
+/** The same read through the proxy's cached passthrough. */
 async function viaProxy<T>(path: string): Promise<T | null> {
   if (!PROXY_PASSTHROUGH.includes(path.split("?")[0])) return null;
 

@@ -151,39 +151,3 @@ export const DRIVER_NATIONALITY: Record<string, string> = {
   PIA: "au", // Oscar Piastri
   BEA: "gb", // Oliver Bearman
 };
-
-// Country name to flag emoji mapping
-export const COUNTRY_FLAGS: Record<string, string> = {
-  Australia: "🇦🇺",
-  Austria: "🇦🇹",
-  Azerbaijan: "🇦🇿",
-  Bahrain: "🇧🇭",
-  Belgium: "🇧🇪",
-  Brazil: "🇧🇷",
-  Canada: "🇨🇦",
-  China: "🇨🇳",
-  France: "🇫🇷",
-  Germany: "🇩🇪",
-  "Great Britain": "🇬🇧",
-  "United Kingdom": "🇬🇧",
-  Hungary: "🇭🇺",
-  Italy: "🇮🇹",
-  Japan: "🇯🇵",
-  Mexico: "🇲🇽",
-  Monaco: "🇲🇨",
-  Netherlands: "🇳🇱",
-  Portugal: "🇵🇹",
-  Qatar: "🇶🇦",
-  Russia: "🇷🇺",
-  "Saudi Arabia": "🇸🇦",
-  Singapore: "🇸🇬",
-  Spain: "🇪🇸",
-  UAE: "🇦🇪",
-  "United Arab Emirates": "🇦🇪",
-  "United States": "🇺🇸",
-  USA: "🇺🇸",
-  "Las Vegas": "🇺🇸",
-  Miami: "🇺🇸",
-  // Demo mode
-  "Demo Mode - Proxy Not Running": "🏁",
-};

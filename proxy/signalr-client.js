@@ -35,17 +35,13 @@ const WS_BASE = `wss://${SIGNALR_HOST}/signalrcore`;
 // SignalR Core's JSON protocol delimits each message with the 0x1e record separator.
 const RS = "\x1e";
 
-// Topics: TimingData for live segments/sector times, TimingStats for personal best sectors,
-// TrackStatus and ExtrapolatedClock: flags and session clock (OpenF1 has no live equivalent).
-// DriverList because OpenF1 delivers team_name/team_colour as null during live
-// sessions (backfilled only after the session ends).
 /**
  * Subscribed and archived to SQLite, never processed. Their Subscribe snapshot
  * is archived too (unlike the processed topics): for several of them the
  * snapshot is most of the content (ChampionshipPrediction, TopThree).
  */
 const RECORD_ONLY_TOPICS = [
-  "PitStopSeries",          // per-stop stationary / pit lane time (also processed: pit_stop)
+  "PitStopSeries",          // per-stop stationary time (also processed → pit_stop; not delivered so far)
   "PitLaneTimeCollection",  // pit lane transit per driver
   "TyreStintSeries",        // stints in a tidier shape than TimingAppData
   "LapSeries",              // position lap by lap
@@ -58,26 +54,20 @@ const RECORD_ONLY_TOPICS = [
 const RECORD_ONLY = new Set(RECORD_ONLY_TOPICS);
 
 const SUBSCRIBE_TOPICS = [
-  // Already processed live
   "TimingData",
   "TimingStats",
   "TrackStatus",
   "ExtrapolatedClock",
   "LapCount",
   "DriverList",
-  "Position.z",          // compressed GPS — gated (Pro entitlement); recorded if delivered
-  // New: processed live + recorded
-  "RaceControlMessages", // real-time flags with marshal sector
-  "WeatherData",         // real-time weather
-  "TimingAppData",       // tyre compound + stint info in real time
-  // New: recorded only (live processing deferred)
-  "CarData.z",           // compressed telemetry — gated (Pro); recorded if delivered
-  "SessionInfo",         // session metadata
-  "SessionData",         // session status series (Started/Ends/etc.)
-  "TeamRadio",           // audio URLs
-  // Recorded only, to see what each one actually delivers on /signalrcore
-  // before building on it (names from FastF1 / undercutf1, not yet verified
-  // against our token).
+  "RaceControlMessages",
+  "WeatherData",
+  "TimingAppData",       // tyre compound + stint
+  "SessionInfo",
+  "SessionData",         // status series — feeds getFeedLiveness(), not the SSE state
+  "TeamRadio",
+  "Position.z",          // compressed GPS — gated (F1 TV Pro)
+  "CarData.z",           // compressed telemetry — gated (F1 TV Pro)
   ...RECORD_ONLY_TOPICS,
 ];
 
@@ -93,7 +83,7 @@ let isRunning = false;
 let reconnectTimeout = null;
 let pingInterval = null;
 
-// Raw message debug buffer — last 20 messages per topic
+// Last 20 messages per topic, served on /api/debug/signalr.
 const RAW_SIGNALR_BUFFER = {};
 const RAW_SIGNALR_MAX = 20;
 
@@ -192,19 +182,6 @@ function parseTimeDiff(value) {
 // ── Message handlers ─────────────────────────────────────────────────────────
 
 /**
- * Apply a (possibly sparse/incremental) TimingData update.
- *
- * The SignalR feed sends partial objects — only changed fields are present.
- * We deep-merge each segment and sector value into the existing state entry
- * so that a single-segment update doesn't wipe the rest of the array.
- *
- * @param {Object}  data        TimingData payload from SignalR
- * @param {boolean} isSnapshot  true when this is the full initial snapshot (msg.R),
- *                              false for incremental live-feed messages (msg.M).
- *                              Snapshots are treated as authoritative: an absent InPit
- *                              field means the car is NOT in the pit lane.
- */
-/**
  * Qualifying segment from a SessionPart value — 1=Q1/SQ1, 2=Q2/SQ2, 3=Q3/SQ3.
  *
  * Fed from two topics. TimingData used to carry SessionPart at its top level,
@@ -264,6 +241,13 @@ function applySessionPart(rawPart) {
   return true;
 }
 
+/**
+ * Apply a TimingData message. Deltas carry only the fields that changed, so
+ * every value is merged into the existing entry, never replaced wholesale.
+ *
+ * @param {boolean} isSnapshot  true for the Subscribe snapshot. Snapshots are
+ *   authoritative: an absent InPit there means the car is NOT in the pit lane.
+ */
 function processTimingData(data, isSnapshot = false) {
   if (!currentStateRef || !data?.Lines) return;
 
@@ -277,8 +261,6 @@ function processTimingData(data, isSnapshot = false) {
     const num = String(driverNum);
     const entry = ensureTimingEntry(currentStateRef, num);
 
-    // Race position — present in every TimingData snapshot and incremental update.
-    // More reliable than MQTT v1/position which only fires on position changes.
     if (driverData.Position != null) {
       const pos = parseInt(String(driverData.Position), 10);
       if (!isNaN(pos) && pos > 0) {
@@ -287,13 +269,8 @@ function processTimingData(data, isSnapshot = false) {
       }
     }
 
-    // Gap to leader and interval to the car ahead. SignalR is the authoritative
-    // live source for both — OpenF1 MQTT only fires intervals on change and is
-    // ~4s behind.
-    //
-    // ⚠️ The feed uses DIFFERENT field names per session type, and only the
-    // Practice/Quali pair was handled here — so a Race showed no gaps and no
-    // intervals at all (verified live at Las Vegas 2026):
+    // Gap to leader and interval to the car ahead. The feed uses DIFFERENT
+    // field names per session type (verified live at Las Vegas 2026):
     //   Practice/Quali: TimeDiffToFastest / TimeDiffToPositionAhead (strings)
     //   Race/Sprint:    GapToLeader (string) / IntervalToPositionAhead
     //                   ({ Value, Catching } — deltas may carry only Catching)
@@ -340,19 +317,9 @@ function processTimingData(data, isSnapshot = false) {
       }
     }
 
-    // InPit / PitOut — real-time pit lane detection.
-    // This is the only reliable source: OpenF1 REST/MQTT only provides pit data
-    // after the stop is complete (lane_duration present), so cars currently in
-    // the pit lane (e.g. during a red flag) would never show in_pit=true there.
-    //
-    // Snapshot vs incremental distinction matters here:
-    // - Incremental (isSnapshot=false): absent InPit means "no change" — only
-    //   update when the field is explicitly present.
-    // - Snapshot (isSnapshot=true): the payload is the complete current state.
-    //   An absent InPit means the car is NOT in the pit — treat it as false.
-    //   This prevents stale in_pit=true values from persisting across reconnects
-    //   (e.g. after a red flag where all cars pitted, then the race restarted
-    //   but some InPit:false updates were missed during a brief disconnect).
+    // InPit / PitOut. In a delta an absent InPit means "no change"; in the
+    // snapshot it means "not in the pit" — otherwise an InPit:false missed
+    // during a disconnect would leave the car in the pit lane for good.
     if (driverData.InPit === true) {
       entry.in_pit = true;
       entry.is_pit_out_lap = false; // entering pit again cancels any prior pit-out state
@@ -465,19 +432,14 @@ function processTimingData(data, isSnapshot = false) {
   }
 }
 
-/**
- * Fast track-status override from the official feed.
- * Status codes: "1"=Green, "2"=Yellow, "4"=SC, "5"=Red, "6"=VSC, "7"=Chequered
- */
+/** TrackStatus.Status codes. The chequered flag is not one of them. */
 const STATUS_TO_FLAG = {
   1: "GREEN",
   2: "YELLOW",
   4: "SC",
   5: "RED",
   6: "VSC",
-  // SignalR 7 = VSCEnding (transitional — delta still active until AllClear).
-  // The real chequered arrives via OpenF1 race_control flag:"CHEQUERED".
-  7: "VSC ENDING",
+  7: "VSC ENDING", // delta still active until AllClear
 };
 
 function processTrackStatus(data) {
@@ -490,8 +452,7 @@ function processTrackStatus(data) {
 }
 
 /**
- * ExtrapolatedClock — provides session remaining time.
- * OpenF1 MQTT has no equivalent; this is the only live source.
+ * ExtrapolatedClock — session time remaining.
  * Format: { Utc: "2026-05-22T14:23:45Z", Remaining: "0:18:32", Extrapolating: true }
  */
 function processExtrapolatedClock(data) {
@@ -619,9 +580,8 @@ function processDriverList(data) {
 }
 
 /**
- * SessionInfo — session + meeting metadata. SignalR is the only live source in
- * signalr-only mode (no OpenF1 /sessions). Maps onto the OpenF1Session shape the
- * frontend already consumes, so no frontend change is needed.
+ * SessionInfo — session + meeting metadata, mapped onto the OpenF1Session
+ * shape the frontend consumes.
  *
  * Format: { Key, Type, Number, Name, StartDate, EndDate, GmtOffset, Path,
  *           Meeting: { Key, Name, Location, Country: {Key, Code, Name},
@@ -646,11 +606,9 @@ function processSessionInfo(data) {
   const country = meeting.Country || {};
 
   // StartDate/EndDate are circuit-local and zone-less ("2026-11-27T20:00:00"
-  // is 20:00 in Lusail = 17:00Z). Read raw, Node and the browser both take
-  // them as the MACHINE's local time: in UTC-3 that put the Lusail FP2 start
-  // at 23:00Z, pruneStaleRadios cut everything before 22:50Z, and every clip
-  // of the session vanished as it arrived. The offset can come in an earlier
-  // partial SessionInfo, hence the merged copy.
+  // is 20:00 in Lusail = 17:00Z); read raw they'd be taken as the machine's
+  // local time. The offset can come in an earlier partial SessionInfo, hence
+  // the merged copy.
   const offsetMs = offsetToMs(lastSessionInfo?.GmtOffset);
   const toIso = (naive) => {
     const ms = feedDateToMs(naive, offsetMs);
@@ -659,9 +617,9 @@ function processSessionInfo(data) {
   const startIso = toIso(lastSessionInfo?.StartDate);
   const endIso = toIso(lastSessionInfo?.EndDate);
   const endDate = endIso ? new Date(endIso) : null;
-  // Same guard as OpenF1 handleSession: only expose date_end once the session is
-  // truly over (>30 min past), otherwise a premature EndDate would flip isLive
-  // to false mid-session and dump every car to the pit lane.
+  // Only expose date_end once the session is >30 min past it: a premature
+  // EndDate would flip isLive to false mid-session and dump every car to the
+  // pit lane.
   const endIsPast =
     endDate && endDate < new Date(Date.now() - 30 * 60 * 1000);
 
@@ -690,13 +648,9 @@ function processSessionInfo(data) {
 }
 
 // ── Is a session actually on air? ────────────────────────────────────────────
-// The proxy used to answer this with OpenF1's REST only, which is the one API
-// that returns 401 for everything *while* a session is live — so the honest
-// answer was "unknown" exactly when it mattered. The official feed knows, and
-// it is the live source anyway.
-//
 // SessionData.StatusSeries carries the session's own status; SessionInfo
 // carries the scheduled window in circuit-local time plus the offset to UTC.
+// (OpenF1 can't answer this: its REST returns 401 while a session is live.)
 
 // "Aborted" is a red flag — suspended, but very much on air.
 const FEED_STATUS_LIVE = new Set(["Started", "Aborted", "Suspended"]);
@@ -1139,10 +1093,9 @@ function processPosition(data) {
   }
 
   // Each message packs ~1s of samples (3-5 frames, ~250ms apart). Applying
-  // them all at once collapses to the last frame and the track map only gets
-  // one target per second — cars visibly sprint-and-stall. Replay the frames
-  // at their own timestamp offsets instead, so the map keeps the ~4 Hz
-  // cadence it had with OpenF1 MQTT (costs <1s of extra latency).
+  // them at once collapses to the last frame and cars sprint-and-stall on the
+  // map, so each frame is applied at its own timestamp offset (~4 Hz, <1s of
+  // extra latency).
   const frames = payload.Position.filter((f) => f?.Entries);
   if (!frames.length) return;
   const firstTs = Date.parse(frames[0].Timestamp);
@@ -1191,9 +1144,9 @@ function applyPositionFrame(frame) {
 }
 
 // ── SQLite recorder ──────────────────────────────────────────────────────────
-// Non-blocking: wrapped in try/catch so any DB error is silently discarded and
-// the live feed is never interrupted. Snapshots (isSnapshot=true) are skipped —
-// we only need the incremental stream for replay.
+// Best-effort: a DB error is logged and never interrupts the live feed.
+// Snapshots are skipped except for RECORD_ONLY topics. Nothing reads these rows
+// yet (see MEJORAS.md).
 
 function persistMessage(topic, data) {
   const sessionKey = currentStateRef?.session?.session_key;
@@ -1205,11 +1158,8 @@ function persistMessage(topic, data) {
   }
 }
 
-// ── New topic handlers ───────────────────────────────────────────────────────
-
 function handleFeedMessage(topic, data, isSnapshot = false) {
   recordRawSignalR(topic, data);
-  // Archive every incremental message to SQLite (non-blocking, best-effort)
   if (!isSnapshot || RECORD_ONLY.has(topic)) persistMessage(topic, data);
 
   if (topic === "TimingData")           processTimingData(data, isSnapshot);

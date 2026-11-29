@@ -5,8 +5,9 @@
  *
  * Source: one clean, completed lap of the fastest driver so far. Location
  * samples come from the SQLite archive when the session is archived, else from
- * OpenF1 REST (auth-aware — during a live session the REST API is only open to
- * paid accounts). The result is shaped like multiviewer's response so
+ * OpenF1's free REST (which answers 401 while a session is live, so a new
+ * circuit only gets an outline once its first session is archived or over).
+ * The result is shaped like multiviewer's response so
  * TrackMap.tsx consumes it unchanged (x[], y[], rotation, corners), and is
  * cached on disk next to the SQLite DB so it survives restarts.
  */

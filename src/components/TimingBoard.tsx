@@ -257,7 +257,6 @@ export default function TimingBoard({
                     >
                       <DriverRow
                         driver={driver}
-                        qualifyingPart={qualifyingPart}
                         eliminationCutoff={eliminationCutoff}
                         isHovered={hoveredDriverNumber === driver.driverNumber}
                         onHover={onDriverHover}
@@ -297,7 +296,6 @@ export default function TimingBoard({
         >
           <DriverRow
             driver={pinnedDriver}
-            qualifyingPart={qualifyingPart}
             eliminationCutoff={eliminationCutoff}
             isPinned
             onPin={onDriverPin}

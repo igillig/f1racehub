@@ -319,7 +319,6 @@ export default function TrackMap({
   );
   const [mapData, setMapData] = useState<MapData | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   // True when at least one driver has real GPS coordinates (SignalR Position.z)
   const hasGpsData = useMemo(
@@ -346,8 +345,6 @@ export default function TrackMap({
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const fetchMap = async () => {
-      setError(null);
-
       // Try years from current down to 2024 — circuit layouts are stable
       // across seasons so an older year is always a valid fallback.
       const currentYear = new Date().getFullYear();
@@ -381,7 +378,6 @@ export default function TrackMap({
       if (data) {
         setMapData(data);
       } else {
-        setError("Circuit map unavailable");
         setMapData(null);
         retryTimer = setTimeout(fetchMap, PROXY_MAP_RETRY_MS);
       }

@@ -117,10 +117,6 @@ export interface RadioCapture {
   transcriptSegments?: RadioSegment[];
 }
 
-export interface TeamRadio {
-  captures: RadioCapture[];
-}
-
 export interface RaceControlMessage {
   utc: string;
   message: string;
@@ -131,18 +127,8 @@ export interface RaceControlMessage {
   sector?: number; // Sector number for yellow flags
 }
 
-export interface F1State {
-  drivers: Driver[];
-  sessionInfo: SessionInfo;
-  trackStatus: TrackStatusInfo;
-  weather?: WeatherData;
-  teamRadios: RadioCapture[];
-  raceControlMessages: RaceControlMessage[];
-  isConnected: boolean;
-  error: string | null;
-}
-
-// OpenF1 proxy state types (snake_case, emitted by proxy/server.js)
+// Wire format of the proxy's SSE stream (snake_case, OpenF1-shaped). Every
+// source in the proxy writes this shape; the hook maps it to the types above.
 
 export interface OpenF1Session {
   session_key: number;
@@ -156,6 +142,8 @@ export interface OpenF1Session {
   date_end: string | null;
   location: string;
   meeting_name: string;
+  /** 1–3 in Qualifying / Sprint Qualifying, absent otherwise. */
+  qualifying_part?: number;
 }
 
 export interface OpenF1Driver {
@@ -191,6 +179,9 @@ export interface OpenF1TimingEntry {
   knocked_out: boolean;
   is_pit_out_lap: boolean;
   pit_stop?: PitStop | null;
+  best_sector_1: number | null;
+  best_sector_2: number | null;
+  best_sector_3: number | null;
 }
 
 export interface PitStop {
@@ -226,6 +217,17 @@ export interface OpenF1TeamRadio {
   date: string;
   driver_number: number;
   recording_url: string;
+  transcript?: string;
+  transcript_en?: string;
+  transcript_es?: string;
+  transcript_segments?: RadioSegment[];
+}
+
+export interface GpsFix {
+  x: number;
+  y: number;
+  /** Epoch ms of the fix, from the data source. */
+  t: number;
 }
 
 export interface CarData {
@@ -238,16 +240,23 @@ export interface CarData {
   date?: string;
 }
 
+/**
+ * One SSE frame. `initial` carries every key; `update` carries only the keys
+ * that changed, and inside `timing` only the drivers that changed — so every
+ * field is optional and an absent one means "no news", never "cleared".
+ */
 export interface ProxyState {
-  session?: OpenF1Session;
-  drivers?: Record<string, OpenF1Driver>;
-  timing?: Record<string, OpenF1TimingEntry>;
-  location?: Record<string, { x: number; y: number }>;
+  session?: OpenF1Session | null;
+  drivers?: Record<string, Partial<OpenF1Driver>>;
+  timing?: Record<string, Partial<OpenF1TimingEntry>>;
+  location?: Record<string, { x: number; y: number; t?: number }>;
+  /** Every GPS fix queued since the previous frame, per driver. */
+  location_fixes?: Record<string, GpsFix[]>;
   car_data?: Record<string, CarData>;
   lap_count?: { current: number; total: number };
   track_status?: { flag: string };
-  weather?: OpenF1Weather;
+  weather?: OpenF1Weather | null;
   race_control_messages?: OpenF1RaceControlMessage[];
   team_radio?: OpenF1TeamRadio[];
-  clock?: { remaining: string; utc: string };
+  clock?: { remaining: string; utc: string; extrapolating?: boolean };
 }

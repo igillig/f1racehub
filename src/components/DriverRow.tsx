@@ -2,7 +2,7 @@
 
 import { Driver, PitStop, SectorStatus } from "@/types/f1";
 import { usePitStopFlash } from "@/hooks/usePitStopFlash";
-import { TEAM_COLORS, TIRE_COMPOUNDS, TEAM_LOGOS_2026 } from "@/lib/constants";
+import { TEAM_COLORS, TEAM_LOGOS_2026 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { Pin } from "lucide-react";
@@ -15,7 +15,6 @@ import {
 
 interface DriverRowProps {
   driver: Driver;
-  qualifyingPart?: number;
   eliminationCutoff?: number | null;
   isHovered?: boolean;
   onHover?: (driverNumber: string | null) => void;
@@ -258,7 +257,6 @@ function SectorCell({
 
 export default function DriverRow({
   driver,
-  qualifyingPart,
   eliminationCutoff,
   isHovered,
   onHover,
@@ -285,11 +283,9 @@ export default function DriverRow({
   // Use knockedOut from API - it's set when driver is eliminated from qualifying
   const eliminated = driver.knockedOut;
 
-  // Calculate total segments and proportional widths for sectors
   const s1Count = driver.sector1SegmentCount || 6;
   const s2Count = driver.sector2SegmentCount || 6;
   const s3Count = driver.sector3SegmentCount || 6;
-  const totalSegments = s1Count + s2Count + s3Count;
 
   // Determine which sector the driver is currently in based on minisectors
   // A sector is "active" if it has segments with status != "none" or has a recorded time

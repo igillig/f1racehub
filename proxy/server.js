@@ -48,7 +48,7 @@ const PORT = process.env.PORT || 4000;
 const LEGACY_MODES = new Set(["mqtt", "openf1", "live-polling"]);
 const PROXY_MODE = process.env.PROXY_MODE || "auto";
 
-// Store current state (OpenF1-native format)
+// The one shared state every source mutates in place (OpenF1-shaped).
 let currentState = {};
 // Map<clientId, Set<res>> — clientId identifies a browser (localStorage), so
 // multiple tabs share one id. Each tab gets its own connection in the Set;
@@ -112,61 +112,19 @@ function storeOpenF1Cache(cacheKey, pathname, body) {
   }
 }
 
-// Deep merge objects
-function deepMerge(target, source) {
-  const result = { ...target };
-  for (const key of Object.keys(source)) {
-    if (
-      source[key] instanceof Object &&
-      !Array.isArray(source[key]) &&
-      key in target &&
-      target[key] instanceof Object &&
-      !Array.isArray(target[key])
-    ) {
-      result[key] = deepMerge(target[key], source[key]);
-    } else {
-      result[key] = source[key];
-    }
-  }
-  return result;
-}
-
 // ── SSE delivery ──────────────────────────────────────────────────────────────
-// Every data source used to call broadcastSSE() once per incoming message, and
-// each call re-serialised the ENTIRE state (~45 KB measured on a quali session).
-// At the ~18 msg/s a qualifying session produces that is ~810 KB/s per viewer,
-// and client.write() was called without ever checking its return value, so a
-// socket that could not keep up grew an unbounded backlog inside Node. The
-// dashboard then rendered data that was a minute old while the session clock —
-// which self-corrects against Date.now() in useF1DataSSE.ts — stayed accurate.
-// That is exactly the "clock live, table behind, fixed by F5" symptom.
-//
-// Two fixes here:
-//   1. Coalesce. "update" only marks the state dirty; one timer flushes at
-//      10 Hz. Nothing in the UI changes faster than that anyway.
-//   2. Skip, don't queue. A client whose socket already holds MAX_PENDING_BYTES
-//      loses the frame instead of growing a backlog, and receives the full
-//      state on the next frame it can accept — it resyncs with a jump instead
-//      of drifting further behind for the rest of the session.
+//   1. Coalesce. Sources only mark the state dirty; one timer flushes at 10 Hz.
+//   2. Deltas. A frame carries only the keys that changed since the last one,
+//      and inside `timing` only the drivers that changed. Safe without
+//      sequence numbers: SSE runs over TCP, so a client can only fall out of
+//      sync through a frame skipped here (`_needsFull` resends everything) or
+//      a dropped connection (EventSource reconnects into a fresh `initial`).
+//   3. Skip, don't queue. A client whose socket holds MAX_PENDING_BYTES loses
+//      the frame and resyncs with the full state on the next one it accepts,
+//      instead of drifting further behind for the rest of the session.
+// See PERFORMANCE.md for the measurements behind each one.
 
 const BROADCAST_INTERVAL_MS = 100; // 10 Hz
-
-// A frame carries only what actually changed since the last one. Measured on a
-// live race, the full state was 112 KB/s per viewer, of which `timing` alone was
-// 73.6% — and only 1.1 of 22 drivers changed per frame, so ~95% of those bytes
-// were re-sending drivers that had not moved. `car_data` and `location` were
-// identical in 70% of frames, and session/clock/lap_count/track_status in
-// 385 of 386.
-//
-// This is safe without sequence numbers because SSE runs over TCP: a client
-// cannot silently miss a frame. The only two ways to fall out of sync are a
-// frame this proxy deliberately skipped (tracked per client by `_needsFull`,
-// which resends the whole state) and a dropped connection (EventSource
-// reconnects into a fresh `initial`).
-//
-// The client cooperates: processData() guards every section with
-// `if (data.<key>)` and merges timing into a ref, so an omitted key keeps its
-// previous value.
 let lastSent = {}; // key -> last serialised value
 let lastSentTiming = {}; // driver number -> last serialised timing entry
 
@@ -377,15 +335,10 @@ function broadcastSSE(event, data) {
 }
 
 // ── Retirement inference ──────────────────────────────────────────────────────
-// SignalR's Retired field is only sent as a live delta event. If the proxy
-// restarts mid-race and a driver had already retired, the field won't appear
-// in the next snapshot. We infer retirement only when BOTH conditions hold:
-//   1. gap_to_leader AND interval are gone from timing
-//   2. driver's lap_number is >3 behind the leader (not just a slow lap)
-// Pure lap gap alone is NOT enough — incomplete historical data can leave
-// drivers stuck on lap 1 while the leader is on lap 20, which triggered
-// false retirements for the entire field.
-// Runs every 30 s during live sessions. Only applies to Race/Sprint.
+// SignalR's Retired field only comes as a delta, so a proxy restarted mid-race
+// never learns about drivers who retired before it. Inferred (Race/Sprint
+// only) when BOTH hold: no gap and no interval, and >3 laps behind the leader.
+// The lap gap alone fires on drivers whose lap data simply didn't load.
 function inferRetiredDrivers() {
   if (!currentState.timing) return;
   const sessionType = currentState.session?.session_type;
@@ -402,11 +355,7 @@ function inferRetiredDrivers() {
     if (entry.retired) continue;
     if (!entry.lap_number) continue;
     const lapsBehind = leaderLap - entry.lap_number;
-    const gapGone =
-      (entry.gap_to_leader === null || entry.gap_to_leader === undefined) &&
-      (entry.interval === null || entry.interval === undefined);
-    // Require gapGone + lap gap — pure lap gap alone fires on drivers whose
-    // historical lap data didn't load (lap_number stuck at 1).
+    const gapGone = entry.gap_to_leader == null && entry.interval == null;
     if (gapGone && lapsBehind > 3 && !entry.in_pit) {
       console.log(
         `[proxy] Inferred retirement: ${entry.driver_number} (lap ${entry.lap_number} vs leader ${leaderLap}, gapGone=${gapGone})`,
@@ -418,12 +367,11 @@ function inferRetiredDrivers() {
   if (changed) broadcastSSE("update", currentState);
 }
 
-setInterval(inferRetiredDrivers, 30_000);
+setInterval(inferRetiredDrivers, 30_000).unref();
 
 // ── Session watchdog ──────────────────────────────────────────────────────────
-// When the proxy falls back to replay because no live session existed at startup,
-// this watchdog polls every 60 s. When a session appears, it stops replay and
-// switches to the best available live source.
+// While in replay, asks the official feed every 60 s whether a session is on
+// air, and switches to SignalR as soon as one is.
 
 const WATCHDOG_INTERVAL_MS = 60_000;
 let sessionWatchdog = null;
@@ -527,17 +475,10 @@ async function startReplaySupervised(attempt = 0) {
 }
 
 // ── Live-source idle supervisor ──────────────────────────────────────────────
-// A live source can be "running" and still deliver nothing: startup connects
-// SignalR without knowing whether anything is on air, and the watchdog stops
-// itself as soon as it is up. If no session is on air, go back to replay and
-// let the watchdog upgrade again when one really starts.
-//
-// Two independent exits. The feed's own verdict is the fast one: it names the
-// session it is serving and whether that session is over, within seconds of
-// connecting, which is how the proxy gets out of a between-sessions
-// `signalr-live` with nothing to show. Silence is the slow one, for sources
-// that say nothing at all — a SignalR client retrying forever on an expired
-// token.
+// SignalR can be "running" and deliver nothing (startup connects without
+// knowing whether anything is on air). Two exits back to replay: the feed
+// saying its session is over (fast), and 5 min of silence (slow — e.g. a
+// client retrying forever on an expired token).
 
 const LIVE_IDLE_LIMIT_MS = 5 * 60_000;
 const LIVE_IDLE_CHECK_MS = 60_000;
@@ -546,9 +487,6 @@ const LIVE_IDLE_CHECK_MS = 60_000;
 const POST_SESSION_GRACE_MS = 30 * 60_000;
 
 async function checkLiveSourceIdle() {
-  // SignalR counts as a live source — it is *the* live source in production,
-  // and leaving it out of this check is what let a dead feed sit in
-  // `signalr-live` with no data and no demo banner until someone redeployed.
   if (!aLiveSourceIsUp()) return;
 
   const feed = getFeedLiveness();
@@ -589,10 +527,8 @@ async function checkLiveSourceIdle() {
 setInterval(checkLiveSourceIdle, LIVE_IDLE_CHECK_MS).unref();
 
 // ── Session archive maintenance ──────────────────────────────────────────────
-// Keeps the SQLite archive holding the latest finished sessions. Runs in every
-// mode: after a live session ends (or while in replay/standby), the latest
-// session gets downloaded once and replay switches to it. Also backfills
-// topics that were empty on first download (OpenF1 consolidates data late).
+// Downloads the latest finished session into SQLite (and backfills topics
+// OpenF1 consolidated late), then moves the replay onto it. Every mode.
 
 const ARCHIVE_CHECK_INTERVAL_MS = 10 * 60_000;
 const ARCHIVE_FIRST_CHECK_DELAY_MS = 5 * 60_000;
@@ -628,9 +564,7 @@ async function maintainSessionArchive() {
   }
 }
 
-// First check is delayed so it doesn't compete with the startup flow
-// (startReplay may already be downloading the same session). Runs in every
-// mode: the SQLite replay archive is built from OpenF1's FREE REST tier.
+// Delayed so it doesn't race startReplay downloading the same session.
 setTimeout(() => {
   maintainSessionArchive();
   setInterval(maintainSessionArchive, ARCHIVE_CHECK_INTERVAL_MS);
@@ -651,19 +585,10 @@ function stopSessionWatchdog() {
   }
 }
 
-// Create HTTP server
-/**
- * Archive section of /health.
- *
- * Reading the archive opens the SQLite file, which can fail for reasons that
- * have nothing to do with the proxy's ability to stream (corrupt DB, locked
- * file, bad permissions, a native module built for another Node ABI). Health
- * reports that as a degraded archive instead of failing the whole response —
- * this used to take the process down, because the browser polls /health every
- * 15 s and the throw landed in an async handler with nothing to catch it.
- */
-// Cheap enough to compute per /health call: one indexed COUNT over a table
-// with a few thousand rows at most.
+// ── /health sections ─────────────────────────────────────────────────────────
+// Both read SQLite, which can fail for reasons unrelated to streaming (locked
+// or corrupt file, wrong native ABI). They report a degraded section instead
+// of failing /health, which every browser polls.
 function transcriptionHealth() {
   const base = { enabled: isTranscriptionEnabled() };
   if (!base.enabled) return base;

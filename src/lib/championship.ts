@@ -92,9 +92,9 @@ const cacheOpts = {
 /**
  * Builds a fetcher for one standings load.
  *
- * OpenF1's free tier rate-limits bursts (429) and locks REST to paid accounts
- * while a session is live (503), so we retry with backoff and fall back to the
- * proxy, which forwards with paid-tier auth. `preferProxy` is scoped to this
+ * OpenF1 rate-limits bursts (429) and locks its REST while a session is live
+ * (401/503), so we retry with backoff and fall back to the proxy, which serves
+ * its cached copy of the last good answer. `preferProxy` is scoped to this
  * fetcher rather than the module so one 503 doesn't pin a long-lived server
  * process to the proxy forever.
  */
