@@ -16,6 +16,12 @@ COPY . .
 ARG NEXT_PUBLIC_PROXY_URL=
 ENV NEXT_PUBLIC_PROXY_URL=${NEXT_PUBLIC_PROXY_URL}
 
+# Public origin of the proxy for the SSE stream only (e.g.
+# https://stream.f1racehub.com), so the stream skips Next.js. Empty = the
+# /api/proxy rewrite like everything else. Same rule: never localhost.
+ARG NEXT_PUBLIC_STREAM_URL=
+ENV NEXT_PUBLIC_STREAM_URL=${NEXT_PUBLIC_STREAM_URL}
+
 # Server-side rewrite destination: the internal Docker hostname where the proxy
 # runs. Baked into routes-manifest.json at build time (Next.js evaluates
 # next.config.js rewrites during `next build`, not at server startup).

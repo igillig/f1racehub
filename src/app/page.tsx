@@ -52,7 +52,7 @@ export default function HomePage() {
 
   useEffect(() => {
     const poll = () => {
-      fetch(`${PROXY_URL}/health?clientId=${clientId.current}`)
+      fetch(`${PROXY_URL}/status?clientId=${clientId.current}`)
         .then((r) => r.json())
         .then((data) => {
           setProxyAvailable(true);
@@ -74,7 +74,7 @@ export default function HomePage() {
     if (!isLive) return;
 
     const check = () => {
-      fetch(`${PROXY_URL}/health?clientId=${clientId.current}`)
+      fetch(`${PROXY_URL}/status?clientId=${clientId.current}`)
         .then((r) => r.json())
         .then((data) => {
           if (data.replaySession) setReplaySession(data.replaySession);

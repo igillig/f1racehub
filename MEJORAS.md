@@ -12,7 +12,9 @@ Orden: primero lo que pesa por espectador, después la estructura.
 
 ## 1. Proxy: costo por espectador
 
-### 1.1 `/health` se usa como polling de estado, y es caro
+### 1.1 ✅ `/health` se usa como polling de estado, y es caro
+**Hecho (2026-11-30):** evento `status` en el SSE, `/status` sin SQLite, `/health` cacheado. También se fue el polling de `/api/viewers` de `TopBar`.
+
 Cada pestaña del dashboard pega a `/health` dos veces al montar y después cada
 15 s (`useF1DataSSE.ts`). La landing pollea cada 15 s, y cada **5 s** cuando
 la cuenta regresiva llega a cero (`src/app/page.tsx`): justo el pico de
@@ -40,7 +42,9 @@ Pendiente: borrar el archivo de OpenF1 (`session-downloader.js` y el replay
 REST) cuando haya sesiones grabadas nativamente con snapshot (Abu Dhabi), y
 pasar a `Position.z` el trazado de circuitos nuevos (`circuit-map.js`).
 
-### 1.3 Reconexión sin jitter
+### 1.3 ✅ Reconexión sin jitter
+**Hecho (2026-11-30):** backoff exponencial 2 s → 30 s con jitter ×0,5–1,5.
+
 `onerror` reconecta a 5 s fijos. Después de un deploy o un reinicio del proxy
 todos los clientes vuelven en la misma ventana, y cada uno se lleva un snapshot
 completo (~33 KB), o snapshot + 60 s de frames si tiene delay. Backoff
@@ -57,7 +61,9 @@ lógica de `MAX_PENDING_BYTES`.
 En un cache miss, N pedidos simultáneos al mismo `cacheKey` salen todos hacia
 OpenF1. Guardar la promesa en vuelo por key y que los demás la esperen.
 
-### 1.6 Endpoints de debug abiertos en producción
+### 1.6 ✅ Endpoints de debug abiertos en producción
+**Hecho (2026-11-30):** `/api/debug/*` da 403 en producción; las rutas comparan `pathname`. `/api/state` sigue abierto (lo usa `useNextF1Session`).
+
 `/api/state` (estado completo, ~45 KB, serializado en cada pedido),
 `/api/debug/signalr` (20 mensajes por topic, pretty-printed) y
 `/api/debug/retired` responden en prod. Hoy el proxy no está expuesto, pero el

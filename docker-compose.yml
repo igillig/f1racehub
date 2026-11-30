@@ -48,6 +48,9 @@ services:
         # directly. Only set this to a PUBLIC https URL if you intentionally
         # expose the proxy. NEVER let it bake to localhost.
         - NEXT_PUBLIC_PROXY_URL=${NEXT_PUBLIC_PROXY_URL:-}
+        # Public origin of the proxy for the SSE stream only, so it skips
+        # Next.js. Empty = through the rewrite. See Dockerfile.
+        - NEXT_PUBLIC_STREAM_URL=${NEXT_PUBLIC_STREAM_URL:-}
         # INTERNAL_PROXY_URL must be a build arg (not just runtime env) because
         # Next.js compiles rewrites into routes-manifest.json during next build.
         - INTERNAL_PROXY_URL=http://f1-prod-api:4000

@@ -29,6 +29,32 @@ const PROXY_URL =
     ? "/api/proxy"
     : process.env.INTERNAL_PROXY_URL || "http://localhost:4000");
 
+// Where the SSE stream alone is read from. Set to a public origin of the proxy
+// (e.g. https://stream.example.com) to take Next.js out of the stream's path:
+// through the rewrite every viewer costs two sockets and every byte is written
+// twice. Empty = the rewrite, as everything else. Baked at build time.
+const STREAM_URL = process.env.NEXT_PUBLIC_STREAM_URL || PROXY_URL;
+
+// Reconnect backoff. Jittered: after a deploy or a dropped proxy every viewer
+// reconnects at once, and each reconnect costs a full snapshot.
+const RECONNECT_BASE_MS = 2000;
+const RECONNECT_MAX_MS = 30_000;
+function reconnectDelay(attempt: number): number {
+  const ceiling = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt);
+  return Math.round(ceiling * (0.5 + Math.random()));
+}
+
+// How often to ask /status as a fallback. The stream itself carries status
+// changes; this only covers a proxy that doesn't send them.
+const STATUS_POLL_MS = 60_000;
+
+interface ProxyStatus {
+  status?: string;
+  mode?: string;
+  signalrRunning?: boolean;
+  viewers?: number;
+}
+
 interface F1DataState {
   drivers: Driver[];
   sessionInfo: SessionInfo;
@@ -41,6 +67,8 @@ interface F1DataState {
   error: string | null;
   proxyMode: string | null;
   signalrDegraded: boolean;
+  /** Viewers on the dashboard right now, as the proxy counts them. */
+  viewers: number;
   /**
    * True while a requested delay cannot be honoured yet because the stream
    * does not reach that far back — the first seconds after the proxy starts.
@@ -167,6 +195,8 @@ export function useF1DataSSE({
   // clock — the track map's GPS buffer — has to be told to start over, or it
   // keeps playing the pre-reconnect positions against a rewound stream.
   const [streamEpoch, setStreamEpoch] = useState(0);
+  const [viewers, setViewers] = useState(1);
+  const reconnectAttemptRef = useRef(0);
 
   // ── Broadcast delay ────────────────────────────────────────────────────────
   // Frames wait in the queue until the proxy's clock, as estimated from the
@@ -253,6 +283,17 @@ export function useF1DataSSE({
   // every change and are the correct sort key. When false (replay, or live with
   // the feed down), position can be stale, so we fall back to sorting by gap.
   const signalrOwnsPositionRef = useRef(false);
+
+  const applyStatus = useCallback((data: ProxyStatus) => {
+    if (data.mode) setProxyMode(data.mode);
+    // SignalR is the only live source, and the authoritative one for race
+    // positions. Degraded = a live session with the feed not connected; in
+    // replay/standby a missing feed is expected.
+    const signalrLive = data.mode === "signalr-live";
+    signalrOwnsPositionRef.current = signalrLive && data.signalrRunning === true;
+    setSignalrDegraded(signalrLive && data.signalrRunning === false);
+    if (typeof data.viewers === "number") setViewers(Math.max(1, data.viewers));
+  }, []);
 
   const processData = useCallback((data: ProxyState) => {
     if (!data) return;
@@ -969,7 +1010,7 @@ export function useF1DataSSE({
     // snapshot rather than playing the old live positions against it.
     setStreamEpoch((e) => e + 1);
 
-    console.log(`[SSE] Connecting to ${PROXY_URL}/api/sse`);
+    console.log(`[SSE] Connecting to ${STREAM_URL}/api/sse`);
 
     let clientId = localStorage.getItem("f1_client_id");
     if (!clientId) {
@@ -985,12 +1026,13 @@ export function useF1DataSSE({
     queueRef.current.clear();
 
     const eventSource = new EventSource(
-      `${PROXY_URL}/api/sse?clientId=${clientId}&delay=${requestedDelay}`,
+      `${STREAM_URL}/api/sse?clientId=${clientId}&delay=${requestedDelay}`,
     );
     eventSourceRef.current = eventSource;
 
     eventSource.onopen = () => {
       console.log("[SSE] Connected");
+      reconnectAttemptRef.current = 0;
       lastSseEventRef.current = Date.now();
       setIsConnected(true);
       isConnectedRef.current = true;
@@ -1032,6 +1074,15 @@ export function useF1DataSSE({
     eventSource.addEventListener("initial", receive("initial"));
     eventSource.addEventListener("reset", receive("reset"));
     eventSource.addEventListener("update", receive("update"));
+    // Proxy status: not part of the timeline, applied on arrival.
+    eventSource.addEventListener("status", (message: MessageEvent<string>) => {
+      lastSseEventRef.current = Date.now();
+      try {
+        applyStatus(JSON.parse(message.data) as ProxyStatus);
+      } catch {
+        /* malformed status — the next one will do */
+      }
+    });
 
     eventSource.onerror = (err) => {
       console.error("[SSE] Error:", err);
@@ -1039,9 +1090,10 @@ export function useF1DataSSE({
       isConnectedRef.current = false;
       setError("RECONNECTING");
       eventSource.close();
+      const delay = reconnectDelay(reconnectAttemptRef.current++);
       reconnectTimeoutRef.current = setTimeout(() => {
         connect();
-      }, 5000);
+      }, delay);
     };
 
     // Stale-connection watchdog — reconnect if the stream goes quiet for too
@@ -1058,7 +1110,7 @@ export function useF1DataSSE({
         connect();
       }
     }, WATCHDOG_CHECK_MS);
-  }, [applyFrame, drainDueFrames]);
+  }, [applyFrame, drainDueFrames, applyStatus]);
 
   // The proxy is reachable — open the stream, unless the delay this viewer
   // wants is still being read, in which case opening it is what the effect
@@ -1186,13 +1238,13 @@ export function useF1DataSSE({
 
   useEffect(() => {
     const tryConnect = () => {
-      fetch(`${PROXY_URL}/health`)
+      fetch(`${PROXY_URL}/status`)
         .then((res) => res.json())
-        .then((data) => {
-          console.log(`[SSE] Health: status=${data.status} mode=${data.mode}`);
+        .then((data: ProxyStatus) => {
+          console.log(`[SSE] Status: status=${data.status} mode=${data.mode}`);
           if (data.status === "ok") {
             setError(null);
-            setProxyMode(data.mode ?? null);
+            applyStatus(data);
             if (healthCheckIntervalRef.current) {
               clearInterval(healthCheckIntervalRef.current);
               healthCheckIntervalRef.current = null;
@@ -1208,9 +1260,9 @@ export function useF1DataSSE({
           if (!healthCheckIntervalRef.current) {
             healthCheckIntervalRef.current = setInterval(() => {
               if (isConnectedRef.current) return;
-              fetch(`${PROXY_URL}/health`)
+              fetch(`${PROXY_URL}/status`)
                 .then((res) => res.json())
-                .then((data) => {
+                .then((data: ProxyStatus) => {
                   if (data.status === "ok" && !isConnectedRef.current) {
                     setError(null);
                     clearInterval(healthCheckIntervalRef.current!);
@@ -1237,32 +1289,19 @@ export function useF1DataSSE({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Periodic status poll — keeps proxyMode fresh and detects when the official
-  // SignalR timing feed is down during a live session. The main connect effect
-  // only reads /health once (then stops), so this is the source of truth for
-  // banners that need to react to mode/SignalR changes over time.
+  // Fallback status poll. The stream carries every status change; this only
+  // matters for a proxy that doesn't send them (e.g. mid-deploy).
   useEffect(() => {
     const pollStatus = () => {
-      fetch(`${PROXY_URL}/health`)
+      fetch(`${PROXY_URL}/status`)
         .then((res) => res.json())
-        .then((data) => {
-          if (data.status !== "ok") return;
-          setProxyMode(data.mode ?? null);
-          // SignalR is the only live source, and the authoritative one for
-          // race positions.
-          const signalrLive = data.mode === "signalr-live";
-          signalrOwnsPositionRef.current =
-            signalrLive && data.signalrRunning === true;
-          // Degraded only when we actually have a live session but SignalR
-          // isn't connected. In replay/standby a missing SignalR is expected,
-          // so we don't warn there.
-          setSignalrDegraded(signalrLive && data.signalrRunning === false);
+        .then((data: ProxyStatus) => {
+          if (data.status === "ok") applyStatus(data);
         })
         .catch(() => {});
     };
 
-    pollStatus();
-    statusPollIntervalRef.current = setInterval(pollStatus, 15000);
+    statusPollIntervalRef.current = setInterval(pollStatus, STATUS_POLL_MS);
 
     return () => {
       if (statusPollIntervalRef.current)
@@ -1283,6 +1322,7 @@ export function useF1DataSSE({
     error,
     proxyMode,
     signalrDegraded,
+    viewers,
     delaySyncing,
     streamEpoch,
   };

@@ -41,6 +41,7 @@ export default function DashboardPage() {
     error,
     proxyMode,
     signalrDegraded,
+    viewers,
     delaySyncing,
     streamEpoch,
   } = useF1DataSSE({ delayMs: delay.delayMs, ready: delay.ready });
@@ -299,6 +300,7 @@ export default function DashboardPage() {
         delaySeconds={delay.seconds}
         onDelayChange={delay.setSeconds}
         delaySyncing={delaySyncing}
+        viewers={viewers}
       />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">

@@ -662,6 +662,70 @@ function archiveHealth() {
   }
 }
 
+// The SQLite-backed /health sections change on the scale of minutes; cache
+// them so /health stays cheap however often it is asked.
+const HEALTH_CACHE_MS = 30_000;
+let healthCache = { at: 0, archive: null, transcription: null };
+function cachedHealthSections() {
+  if (Date.now() - healthCache.at > HEALTH_CACHE_MS) {
+    healthCache = {
+      at: Date.now(),
+      archive: archiveHealth(),
+      transcription: transcriptionHealth(),
+    };
+  }
+  return healthCache;
+}
+
+function proxyMode() {
+  if (isSignalRRunning()) return "signalr-live";
+  if (isReplayRunning()) return "replay";
+  if (sessionWatchdog !== null) return "standby";
+  return "unknown";
+}
+
+function replaySessionInfo() {
+  if (!isReplayRunning() || !currentState.session) return null;
+  return {
+    meetingName: currentState.session.meeting_name,
+    sessionName: currentState.session.session_name,
+    circuitName: currentState.session.circuit_short_name,
+    location: currentState.session.location,
+  };
+}
+
+// ── Status on the stream ─────────────────────────────────────────────────────
+// What the dashboard needs to know about the proxy (mode, whether the feed is
+// connected, how many are watching) travels on the SSE stream itself, sent on
+// connect and whenever it changes. Every tab used to ask /health every 15 s
+// and /api/viewers every 10 s for it.
+const STATUS_CHECK_MS = 5000;
+let lastStatusJson = "";
+
+function proxyStatus() {
+  return {
+    mode: proxyMode(),
+    signalrRunning: isSignalRRunning(),
+    viewers: sseClients.size,
+  };
+}
+
+// No `id:` on purpose: the browser takes the id as the proxy's clock, and a
+// status frame is not part of the timeline.
+function statusFrame(json) {
+  return `event: status\ndata: ${json}\n\n`;
+}
+
+setInterval(() => {
+  const json = JSON.stringify(proxyStatus());
+  if (json === lastStatusJson) return;
+  lastStatusJson = json;
+  const frame = statusFrame(json);
+  for (const connections of sseClients.values()) {
+    for (const client of connections) writeFrame(client, frame);
+  }
+}, STATUS_CHECK_MS).unref();
+
 const handleRequest = async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -682,10 +746,8 @@ const handleRequest = async (req, res) => {
       landingViewers.set(landingClientId, Date.now());
       pruneLandingViewers();
     }
-    let mode = "unknown";
-    if (isSignalRRunning()) mode = "signalr-live";
-    else if (isReplayRunning()) mode = "replay";
-    else if (sessionWatchdog !== null) mode = "standby";
+    const mode = proxyMode();
+    const sections = cachedHealthSections();
 
     res.writeHead(200, {
       "Content-Type": "application/json",
@@ -713,21 +775,37 @@ const handleRequest = async (req, res) => {
       // How deep a viewer can set their broadcast delay, and how much of that
       // window is actually stored right now.
       streamDelay: streamBuffer.stats(),
-      archive: archiveHealth(),
-      radioTranscription: transcriptionHealth(),
+      archive: sections.archive,
+      radioTranscription: sections.transcription,
       // How the feed token is obtained and until when it is good. Never the
       // token itself.
       f1Auth: f1AuthStatus(),
     };
-    if (mode === "replay" && currentState.session) {
-      health.replaySession = {
-        meetingName: currentState.session.meeting_name,
-        sessionName: currentState.session.session_name,
-        circuitName: currentState.session.circuit_short_name,
-        location: currentState.session.location,
-      };
-    }
+    const replaySession = replaySessionInfo();
+    if (replaySession) health.replaySession = replaySession;
     res.end(JSON.stringify(health));
+    return;
+  }
+
+  // What the browser polls: mode, viewers, the demo's session. Built from
+  // memory only — no SQLite — so it costs nothing however many ask.
+  if (reqUrl.pathname === "/status") {
+    const landingClientId = reqUrl.searchParams.get("clientId");
+    if (landingClientId) landingViewers.set(landingClientId, Date.now());
+    pruneLandingViewers();
+    const replaySession = replaySessionInfo();
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(
+      JSON.stringify({
+        status: "ok",
+        ...proxyStatus(),
+        clients: sseClients.size + landingViewers.size,
+        ...(replaySession ? { replaySession } : {}),
+      }),
+    );
     return;
   }
 
@@ -782,6 +860,8 @@ const handleRequest = async (req, res) => {
       sseClients.set(clientId, connections);
     }
     connections.add(res);
+    // After registering, so the count includes this viewer.
+    res.write(statusFrame(JSON.stringify(proxyStatus())));
     console.log(
       `[proxy-sse] Client connected (${clientId}, ${connections.size} conn). Unique viewers: ${sseClients.size}`,
     );
@@ -832,7 +912,7 @@ const handleRequest = async (req, res) => {
   }
 
   // State endpoint (debugging)
-  if (req.url === "/api/state") {
+  if (reqUrl.pathname === "/api/state") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(currentState));
     return;
@@ -881,14 +961,25 @@ const handleRequest = async (req, res) => {
   }
 
   // Raw SignalR debug — last 20 messages per topic (TimingData filtered to key fields)
-  if (req.url === "/api/debug/signalr") {
+  // Debug endpoints: development only. Prod would hand anyone 20 raw feed
+  // messages per topic.
+  if (
+    reqUrl.pathname.startsWith("/api/debug/") &&
+    process.env.NODE_ENV === "production"
+  ) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not available in production" }));
+    return;
+  }
+
+  if (reqUrl.pathname === "/api/debug/signalr") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(getRawSignalRDebug(), null, 2));
     return;
   }
 
   // Retirement debug — current retired state per driver and its source
-  if (req.url === "/api/debug/retired") {
+  if (reqUrl.pathname === "/api/debug/retired") {
     const retired = {};
     if (currentState.timing) {
       for (const [num, entry] of Object.entries(currentState.timing)) {
@@ -912,7 +1003,7 @@ const handleRequest = async (req, res) => {
   }
 
   // Viewers count endpoint
-  if (req.url === "/api/viewers") {
+  if (reqUrl.pathname === "/api/viewers") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ viewers: sseClients.size }));
     return;

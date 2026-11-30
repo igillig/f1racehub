@@ -429,7 +429,13 @@ delay never multiplies work on the server.
 
 ## Frontend — `proxyMode` and Demo Banner
 
-`useF1DataSSE.ts` polls `/health` and reads `data.mode`. Valores posibles: `signalr-live`, `replay`, `standby`, `unknown`. When `proxyMode === "replay"`, `page.tsx` shows a yellow banner: **"Modo Demo: Datos en vivo no disponibles. Mostrando sesión grabada."**
+El estado del proxy (`mode`, `signalrRunning`, `viewers`) viaja **por el
+SSE** como evento `status` (sin `id:`, fuera de la línea de tiempo del delay):
+al conectar y cada vez que cambia (chequeo cada 5 s). Antes cada pestaña
+pedía `/health` cada 15 s y `/api/viewers` cada 10 s. La landing y el
+fallback del hook (cada 60 s) usan `/status`, que se arma desde memoria sin
+tocar SQLite; `/health` queda para monitoreo, con las secciones de SQLite
+cacheadas 30 s. Valores posibles de `mode`: `signalr-live`, `replay`, `standby`, `unknown`. When `proxyMode === "replay"`, `page.tsx` shows a yellow banner: **"Modo Demo: Datos en vivo no disponibles. Mostrando sesión grabada."**
 
 `signalrDegraded` es `signalr-live` con `signalrRunning: false` (el feed reconectando); ahí se muestra el banner de degradado.
 

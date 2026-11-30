@@ -1,6 +1,5 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import { Menu } from "lucide-react";
 import { SessionInfo, TrackStatusInfo } from "@/types/f1";
 import { Badge } from "@/components/ui/badge";
@@ -13,36 +12,6 @@ function getCountryCode(country: string): string {
   return COUNTRY_CODES[country] || "un";
 }
 
-// Hook to fetch viewer count
-function useViewerCount() {
-  // Start at 1 — the current user is already on the dashboard
-  const [viewers, setViewers] = useState<number>(1);
-
-  useEffect(() => {
-    const fetchViewers = async () => {
-      try {
-        const proxyUrl = process.env.NEXT_PUBLIC_PROXY_URL || "/api/proxy";
-        const res = await fetch(`${proxyUrl}/api/viewers`);
-        if (res.ok) {
-          const data = await res.json();
-          // Always show at least 1 (the current user)
-          setViewers(Math.max(1, data.viewers));
-        }
-      } catch {
-        // Silently fail - viewers count is not critical
-      }
-    };
-
-    // Fetch immediately and then every 10 seconds
-    fetchViewers();
-    const interval = setInterval(fetchViewers, 10000);
-
-    return () => clearInterval(interval);
-  }, []);
-
-  return viewers;
-}
-
 interface TopBarProps {
   session: SessionInfo;
   trackStatus: TrackStatusInfo;
@@ -53,6 +22,8 @@ interface TopBarProps {
   delaySeconds: number;
   onDelayChange: (seconds: number) => void;
   delaySyncing: boolean;
+  /** Viewers on the dashboard, from the stream's status. */
+  viewers: number;
 }
 
 export default function TopBar({
@@ -64,6 +35,7 @@ export default function TopBar({
   delaySeconds,
   onDelayChange,
   delaySyncing,
+  viewers,
 }: TopBarProps) {
   const statusInfo = TRACK_STATUS[trackStatus.status] || TRACK_STATUS[1];
   // trackStatus.message is authoritative for the text but the numeric code can lag —
@@ -71,7 +43,6 @@ export default function TopBar({
   const effectiveColor = statusInfo.color;
   const isRace = session.type === "Race" || session.type === "Sprint";
   const { t } = useLanguage();
-  const viewers = useViewerCount();
 
   // Traducir el mensaje del track status
   const getTrackStatusText = () => {

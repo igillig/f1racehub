@@ -52,6 +52,20 @@ const RECORD_ONLY_TOPICS = [
   "OvertakeSeries",         // overtakes
   "ChampionshipPrediction", // projected standings during the race
   "Heartbeat",              // feed keep-alive
+  // Listed by FastF1's client, not used yet.
+  "SessionStatus",
+  "RcmSeries",
+  "AudioStreams",
+  "ContentStreams",
+  // Named by other clients, unverified. A topic the feed doesn't know is
+  // simply absent from the snapshot and never sends a delta — the
+  // subscription itself still succeeds (checked 2026-11-30).
+  "TlaRcm",
+  "CurrentTyres",
+  "DriverTracker",
+  "WeatherDataSeries",
+  "TimingDataF1",
+  "PitStop",
 ];
 
 const SUBSCRIBE_TOPICS = [
