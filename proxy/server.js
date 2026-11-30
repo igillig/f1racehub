@@ -7,7 +7,10 @@ import {
   isReplayUsingDB,
   getReplayStatus,
   seekReplay,
+  getReplaySource,
+  replayHasNewerSource,
 } from "./replay.js";
+import { backfillRecordingSnapshots } from "./recordings.js";
 import {
   ensureLatestSessionArchived,
   isArchiveDownloading,
@@ -19,6 +22,9 @@ import {
   readOpenF1CacheNewestForPath,
   writeOpenF1Cache,
   pruneOpenF1Cache,
+  listRecordings,
+  pruneRecordings,
+  flushSignalREvents,
 } from "./session-store.js";
 import {
   isTranscriptionEnabled,
@@ -533,25 +539,43 @@ setInterval(checkLiveSourceIdle, LIVE_IDLE_CHECK_MS).unref();
 const ARCHIVE_CHECK_INTERVAL_MS = 10 * 60_000;
 const ARCHIVE_FIRST_CHECK_DELAY_MS = 5 * 60_000;
 
+/** Restart the demo, e.g. onto a newer source. */
+function restartReplay(reason) {
+  console.log(`[proxy] ${reason} — restarting replay`);
+  stopReplay();
+  clearCurrentState();
+  startReplaySupervised();
+}
+
+/** A recording that just became usable takes over the demo. */
+function switchToNewerRecording() {
+  if (replayHasNewerSource()) restartReplay("Newer live-feed recording available");
+}
+
 async function maintainSessionArchive() {
   try {
     await ensureLatestSessionArchived({
       onNewSessionReady: (session) => {
         if (!isReplayRunning()) return;
+        // A recording of the live feed beats any OpenF1 archive.
+        if (getReplaySource() === "signalr-recording") return;
         const alreadyOnIt =
           currentState.session?.session_key === session.session_key &&
           isReplayUsingDB();
         if (alreadyOnIt) return;
-        console.log(
-          `[proxy] Session ${session.session_key} archived — restarting replay from SQLite`,
-        );
-        stopReplay();
-        clearCurrentState();
-        startReplaySupervised();
+        restartReplay(`Session ${session.session_key} archived`);
       },
     });
   } catch (err) {
     console.error("[proxy] Archive maintenance error:", err.message);
+  }
+  try {
+    await backfillRecordingSnapshots();
+    const dropped = pruneRecordings();
+    if (dropped > 0) console.log(`[proxy] Pruned ${dropped} old recording(s)`);
+    switchToNewerRecording();
+  } catch (err) {
+    console.warn(`[proxy] Recording maintenance failed: ${err.message}`);
   }
   // Piggybacks on the same timer: the landing's sessions key carries the
   // current date, so without a prune the table grows by one row per day.
@@ -603,10 +627,19 @@ function archiveHealth() {
   const base = {
     downloading: isArchiveDownloading(),
     replayFromDB: isReplayUsingDB(),
+    replaySource: getReplaySource(),
   };
   try {
     return {
       ...base,
+      recordings: listRecordings().map((r) => ({
+        key: r.session_key,
+        name: `${r.name ?? "?"} ${r.location ?? ""}`.trim(),
+        date: r.date_start?.slice(0, 10),
+        snapshot: r.has_snapshot === 1,
+        finalised: r.finalised_ts != null,
+        minutes: r.first_ts && r.last_ts ? Math.round((r.last_ts - r.first_ts) / 60000) : 0,
+      })),
       sessions: listSessions().map((s) => ({
         key: s.session_key,
         name: `${s.payload.session_name} ${s.payload.location}`,
@@ -976,6 +1009,7 @@ function shutdown(signal) {
   stopSessionWatchdog();
   stopSignalR();
   stopReplay();
+  flushSignalREvents();
   server.close(() => process.exit(0));
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));
@@ -996,6 +1030,13 @@ server.listen(PORT, async () => {
       `[proxy] PROXY_MODE=${PROXY_MODE} no longer exists (paid OpenF1 tier removed) — running as auto`,
     );
   }
+
+  // Sessions recorded before the snapshot was kept get one, so they can be
+  // replayed. In the background: it may ask OpenF1 for a driver list, and the
+  // demo switches over by itself once a recording becomes usable.
+  backfillRecordingSnapshots()
+    .then(switchToNewerRecording)
+    .catch((err) => console.warn(`[proxy] Recording backfill failed: ${err.message}`));
 
   if (PROXY_MODE === "replay") {
     console.log("[proxy] Override: replay...");

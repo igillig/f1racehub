@@ -1,18 +1,29 @@
 /**
- * F1 Race Replay Module
+ * F1 Race Replay Module — the demo shown when nothing is on air.
  *
- * Replays real session data simulating how a live session would work.
- * Preferred source: the local SQLite archive (session-store.js) — no rate
- * limits, works offline. Falls back to incremental OpenF1 REST polling when
- * the session isn't archived and can't be downloaded.
+ * Sources, in order:
+ *   1. A recording of the live feed (signalr-replay.js): the broadcast exactly
+ *      as it went out, through the same processor as a live session.
+ *   2. The OpenF1 archive in SQLite (everything below), which rebuilds an
+ *      approximation from OpenF1's REST topics. Fallback until every session
+ *      on hand has a recording.
+ *   3. OpenF1 REST polling, when not even the archive is there.
  *
- * Session priority: latest finished session from OpenF1 > REPLAY_SESSION_KEY
- * env var > newest archived session in SQLite > Baku 2024 (fallback).
+ * OpenF1 session priority: latest finished session > REPLAY_SESSION_KEY env
+ * var > newest archived session in SQLite > Baku 2024.
  */
 
 import { API_BASE, fetchJSON as fetchJSONShared, sleep } from "./openf1-rest.js";
 import * as store from "./session-store.js";
 import { enrichRadios } from "./radio-transcriber.js";
+import {
+  startRecordingReplay,
+  stopRecordingReplay,
+  isRecordingReplayRunning,
+  recordingReplayKey,
+  getRecordingReplayStatus,
+  seekRecordingReplay,
+} from "./signalr-replay.js";
 import {
   downloadSessionByKey,
   findLatestFinishedSession,
@@ -623,11 +634,22 @@ function processData(data, state) {
   return state;
 }
 
+/** Start the demo from the best source available. True when it is running. */
 export async function startReplay(broadcast, stateRef) {
-  if (replayStarted) {
+  if (isReplayRunning()) {
     console.log("[Replay] Already running");
     return true;
   }
+  try {
+    if (startRecordingReplay(broadcast, stateRef)) return true;
+  } catch (err) {
+    console.error("[Replay] Recording replay failed to start:", err.message);
+    stopRecordingReplay();
+  }
+  return startOpenF1Replay(broadcast, stateRef);
+}
+
+async function startOpenF1Replay(broadcast, stateRef) {
 
   replayStarted = true;
   broadcastFn = broadcast;
@@ -862,6 +884,7 @@ async function pollAndBroadcast() {
 }
 
 export function stopReplay() {
+  stopRecordingReplay();
   if (replayInterval) {
     clearTimeout(replayInterval);
     replayInterval = null;
@@ -884,15 +907,34 @@ export function stopReplay() {
 }
 
 export function isReplayRunning() {
-  return replayStarted;
+  return replayStarted || isRecordingReplayRunning();
+}
+
+/** "signalr-recording" | "openf1-archive" | "openf1-rest" | null. */
+export function getReplaySource() {
+  if (isRecordingReplayRunning()) return "signalr-recording";
+  if (replayStarted) return dbMode ? "openf1-archive" : "openf1-rest";
+  return null;
+}
+
+/**
+ * True when restarting the demo would land on a better source: a recording
+ * newer than the one playing, or any recording at all while on OpenF1.
+ */
+export function replayHasNewerSource() {
+  if (!isReplayRunning()) return false;
+  const best = store.newestUsableRecording();
+  if (!best) return false;
+  return recordingReplayKey() !== best.session_key;
 }
 
 export function isReplayUsingDB() {
-  return replayStarted && dbMode;
+  return isRecordingReplayRunning() || (replayStarted && dbMode);
 }
 
 // Returns current replay position info for the dev scrubber UI
 export function getReplayStatus() {
+  if (isRecordingReplayRunning()) return getRecordingReplayStatus();
   if (!replayStarted || !raceStartTime || !replayStartRealTime) return null;
   const realElapsedMs = Date.now() - replayStartRealTime;
   const currentOffsetMs = Math.max(0, Math.floor(realElapsedMs * REPLAY_SPEED));
@@ -909,6 +951,7 @@ export function getReplayStatus() {
 // Seek the replay to a target offset from session start (ms). Only works in DB
 // mode — rebuilds state from SQLite up to the target time, then resumes polling.
 export async function seekReplay(targetOffsetMs) {
+  if (isRecordingReplayRunning()) return seekRecordingReplay(targetOffsetMs);
   if (!replayStarted || !raceStartTime || !dbMode) return false;
 
   const totalMs = replayEndMs > 0 ? replayEndMs - raceStartTime.getTime() : 0;

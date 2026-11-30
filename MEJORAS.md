@@ -32,14 +32,13 @@ payload) y un `COUNT` sobre `radio_transcripts`, ambos síncronos
 `signalr:<Topic>` en `session_events`, pero el replay sigue leyendo el archivo
 de OpenF1 (`laps`, `location`, …). Las dos cosas conviven en la misma tabla.
 
-**Decisión: un solo proveedor.** El replay tiene que ser una copia exacta de
-la transmisión en vivo: los mensajes grabados vuelven a pasar por los mismos
-handlers de `signalr-client.js`. Eso también permite probar fuera de las
-sesiones. En curso.
+**Hecho en `feature/signalr-replay`**: el replay reproduce la grabación por
+el mismo procesador que el vivo, se graba el snapshot y la escritura va en
+lotes. Ver CLAUDE.md, "Replay desde la grabación del feed".
 
-Costo a resolver en el camino: hoy es un `INSERT` síncrono por mensaje
-(incluidos `Position.z`/`CarData.z`, ~4 Hz cada uno) en el hilo que reparte el
-stream. Bufferizar y escribir en una transacción cada pocos segundos.
+Pendiente: borrar el archivo de OpenF1 (`session-downloader.js` y el replay
+REST) cuando haya sesiones grabadas nativamente con snapshot (Abu Dhabi), y
+pasar a `Position.z` el trazado de circuitos nuevos (`circuit-map.js`).
 
 ### 1.3 Reconexión sin jitter
 `onerror` reconecta a 5 s fijos. Después de un deploy o un reinicio del proxy
@@ -110,7 +109,12 @@ Partirlo en:
 El protocolo ya está tipado (`ProxyState` en `types/f1.ts`), así que el corte
 es mecánico.
 
-### 2.5 Menores
+### 2.5 Autos sin GPS en el mapa
+`Position.z` manda `0,0` para los autos en el garage. El mapa los ubica por
+estimación y aparecen repartidos por la pista (visto en el replay de la Qualy
+de Lusail, y pasa igual en vivo). Deberían ir al pit lane o no dibujarse.
+
+### 2.6 Menores
 - Dedupe de race control con `findIndex` dentro de `filter` (O(n²) sobre 200).
   Usar un `Set` de claves.
 - `formatLapTime` arma strings que después `parseLapTime` vuelve a parsear

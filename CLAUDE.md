@@ -10,9 +10,12 @@ Browser (Next.js 14)
        └─ Next.js rewrite → proxy:4000
             └─ proxy/server.js (Node.js)
                  ├─ stream-buffer.js  (rolling window of broadcast frames — delayed starts)
-                 ├─ signalr-client.js (F1 oficial SignalR — ÚNICA fuente live)
+                 ├─ signalr-client.js (F1 oficial SignalR — ÚNICA fuente live; graba todo)
+                 │    └─ signalr-processor.js (mensaje → estado; lo comparten vivo y replay)
                  ├─ radio-transcriber.js (team radio → texto, OpenAI STT + cache SQLite)
-                 └─ replay.js         (session replay — SQLite archive first, REST fallback)
+                 └─ replay.js         (demo: grabación del feed primero, OpenF1 de respaldo)
+                      ├─ signalr-replay.js     (reproduce una grabación por el mismo procesador)
+                      ├─ recordings.js         (metadata + snapshot sintético de grabaciones viejas)
                       ├─ session-store.js      (SQLite archive, better-sqlite3)
                       ├─ session-downloader.js (archives finished sessions, retention=3)
                       └─ openf1-rest.js        (shared auth-aware fetch)
@@ -167,9 +170,12 @@ sesión en vivo al aire.
 |---|---|
 | `src/hooks/useF1DataSSE.ts` | Main data hook — SSE connection, state, reconnect logic |
 | `proxy/server.js` | Proxy entry point — picks mode, starts SSE server |
-| `proxy/signalr-client.js` | **Fuente live única** — F1 oficial `/signalrcore`, JWT + sticky cookie, 15 topics |
+| `proxy/signalr-client.js` | **Fuente live única** — conexión a `/signalrcore` (JWT + sticky cookie), grabación, probe |
+| `proxy/signalr-processor.js` | Handlers de los 15 topics: mensaje del feed → estado. Una instancia por consumidor (vivo / replay) |
+| `proxy/signalr-replay.js` | Replay de una grabación del feed, al ritmo original, por el mismo procesador |
+| `proxy/recordings.js` | Metadata de grabaciones + snapshot sintético para las grabadas sin snapshot |
 | `proxy/openf1-rest.js` | Fetch anónimo a la REST gratuita de OpenF1 (replay, archivo) con backoff de 429 |
-| `proxy/replay.js` | Historical replay — polls OpenF1 REST, auth-aware rate limits |
+| `proxy/replay.js` | Demo: elige fuente (grabación > archivo OpenF1 > REST OpenF1) |
 | `proxy/radio-transcriber.js` | Transcribe cada clip de team radio (OpenAI STT) y cachea el texto en SQLite |
 | `proxy/stream-buffer.js` | Rolling window of broadcast frames + snapshots — serves delayed viewers their starting point |
 | `src/hooks/useBroadcastDelay.ts` | Per-browser "how far behind live" preference (0–60s) |
@@ -246,7 +252,46 @@ el demo arrancaba encima de la sesión en curso.
 
 **Replay is supervised**: every `startReplay()` call in `server.js` goes through `startReplaySupervised()`, which retries with backoff (30s → 5 min) — a failed start used to leave the dashboard with nothing and no retry. In `replay.js`, each poll cycle is wrapped in try/catch: one throw used to kill the recursive `setTimeout` chain for good, freezing the demo mid-session and never reaching the end-of-data check that loops it back.
 
-## Replay & SQLite session archive
+## Replay desde la grabación del feed (fuente preferida)
+
+Un solo proveedor: el demo es **la transmisión de SignalR tal como salió**,
+grabada en vivo y reproducida por el mismo `signalr-processor.js` que usa el
+cliente en vivo. Sirve también para probar el camino en vivo fuera de los fines
+de semana de carrera.
+
+- **Grabación**: cada mensaje va a `session_events` como `signalr:<Topic>` con
+  la hora de recepción, y el snapshot completo del Subscribe como
+  `signalr:__snapshot` en **cada** conexión. Sin el snapshot no hay replay:
+  nombres/equipos/colores de pilotos, el orden de largada, los neumáticos de
+  salida y TotalLaps vienen **solo** ahí (los deltas de `DriverList` traen
+  `{"Line": n}`). Si el feed pasa a otra sesión sobre la misma conexión, el
+  cliente reconecta para que la nueva arranque con su snapshot. Se escribe en
+  lotes (`flushSignalREvents`, cada 2 s, en una transacción).
+- **Tabla `recordings`**: una fila por sesión grabada, llenada desde
+  `SessionInfo`/`SessionData`; no depende de la tabla `sessions` de OpenF1.
+  Retention propio: `pruneRecordings(6)`. `deleteSession()` (OpenF1) ya no
+  toca las filas `signalr:*`.
+- **Grabaciones sin snapshot** (todo lo grabado antes de 2026-11-29):
+  `backfillRecordingSnapshots()` (al arrancar, en el mantenimiento y con
+  `node scripts/backfill-recordings.js`) arma uno sintético
+  (`_synthetic: "openf1"`) con el `SessionInfo` grabado + pilotos, posición
+  inicial, primer stint y total de vueltas del archivo de OpenF1 de la misma
+  sesión. Idempotente; si falta algo, reintenta.
+- **Reproducción**: la grabación usable más nueva (snapshot + `Started` +
+  terminada), desde 2 min antes del primer `Started` hasta `Finalised + 60 s`,
+  en loop. Procesador propio con `clockOffsetMs = ahora − hora grabada`: todo
+  instante del feed (reloj, radios, race control, GPS, `date_start`) se corre
+  para que la sesión "ocurra ahora"; sin eso el reloj extrapola contra una hora
+  vieja. Procesador propio también para que su `SessionInfo` **no** alimente
+  `getFeedLiveness()`. Seek: reconstruye snapshot + deltas en silencio.
+- **No se re-graba**: la grabación vive en `signalr-client.js`, no en el
+  procesador.
+- `node scripts/verify-replay.js [key]` pasa una grabación entera por el
+  procesador y muestra el estado en cada hito.
+- `/health` → `archive.replaySource` (`signalr-recording` | `openf1-archive` |
+  `openf1-rest`) y `archive.recordings`.
+
+## Replay de respaldo: archivo de OpenF1
 
 - Session priority: latest finished session from OpenF1 (any type) > `REPLAY_SESSION_KEY` env > newest archived in SQLite > Baku 2024 (9598).
 - **Preferred source: SQLite archive** (`proxy/data/f1-sessions.db`, override with `DB_PATH`; Docker volume `proxy-data:/app/data`). 1s update cadence, no rate limits, works offline.
@@ -388,7 +433,8 @@ delay never multiplies work on the server.
 |---|---|
 | `[proxy]` | server.js startup/shutdown |
 | `[proxy-sse]` | SSE client connect/disconnect |
-| `[Replay]` | replay.js |
+| `[Replay]` | replay.js, signalr-replay.js |
+| `[recordings]` | recordings.js — snapshot sintético de grabaciones viejas |
 | `[signalr]` | signalr-client.js — fuente live |
 | `[radio-tx]` | radio-transcriber.js — transcripción de team radio |
 

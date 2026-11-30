@@ -56,6 +56,26 @@ export function getDB() {
     );
     CREATE INDEX IF NOT EXISTS idx_events_lookup
       ON session_events (session_key, topic, ts);
+    -- Time windows across topics: what a recording replay reads every tick.
+    CREATE INDEX IF NOT EXISTS idx_events_time
+      ON session_events (session_key, ts);
+    -- One row per session recorded from the live feed (rows "signalr:*" in
+    -- session_events). Independent of the OpenF1 \`sessions\` table: the
+    -- replay of a recording needs nothing from OpenF1.
+    CREATE TABLE IF NOT EXISTS recordings (
+      session_key INTEGER PRIMARY KEY,
+      name TEXT,
+      type TEXT,
+      meeting TEXT,
+      location TEXT,
+      date_start TEXT,
+      date_end TEXT,
+      first_ts INTEGER,
+      last_ts INTEGER,
+      finalised_ts INTEGER,
+      has_snapshot INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT
+    );
     -- Last good OpenF1 REST bodies, keyed by path+query, so a restarted proxy
     -- can still answer while OpenF1 is down or locked (401 during sessions).
     -- Pruned by pruneOpenF1Cache, not by the session retention.
@@ -209,11 +229,14 @@ export function getTopicStatus(sessionKey) {
     .all(sessionKey);
 }
 
+/** Drops a session's OpenF1 archive. Its live recording has its own retention. */
 export function deleteSession(sessionKey) {
   const database = getDB();
   database.transaction(() => {
     database
-      .prepare(`DELETE FROM session_events WHERE session_key = ?`)
+      .prepare(
+        `DELETE FROM session_events WHERE session_key = ? AND topic NOT LIKE 'signalr:%'`,
+      )
       .run(sessionKey);
     database
       .prepare(`DELETE FROM session_topics WHERE session_key = ?`)
@@ -263,21 +286,204 @@ export function newestCompleteSession() {
   return sessions.find((s) => s.complete === 1) || null;
 }
 
-// ── SignalR event archive ─────────────────────────────────────────────────────
-// Reuses session_events with topic prefixed "signalr:", so the rows go away
-// with the session they belong to when it is pruned.
+// ── Live feed recordings ──────────────────────────────────────────────────────
+// Every SignalR message, as received, in session_events under "signalr:<Topic>",
+// plus the whole Subscribe snapshot under "signalr:__snapshot" on every
+// connect. Replaying = apply a snapshot, then the deltas after it, in order.
 
-let _insertSignalR = null;
-function insertSignalRStmt() {
-  if (!_insertSignalR)
-    _insertSignalR = getDB().prepare(
-      `INSERT INTO session_events (session_key, topic, ts, payload) VALUES (?, ?, ?, ?)`,
-    );
-  return _insertSignalR;
+const RECORDING_PREFIX = "signalr:";
+const SNAPSHOT_TOPIC = `${RECORDING_PREFIX}__snapshot`;
+const FLUSH_INTERVAL_MS = 2000;
+
+// Written in batches: one transaction every couple of seconds instead of a
+// synchronous INSERT per message on the thread that feeds every viewer.
+let pendingEvents = [];
+let flushTimer = null;
+
+const stmtCache = new Map();
+function stmt(sql) {
+  let s = stmtCache.get(sql);
+  if (!s) {
+    s = getDB().prepare(sql);
+    stmtCache.set(sql, s);
+  }
+  return s;
 }
 
-export function insertSignalREvent(sessionKey, topic, ts, payload) {
-  insertSignalRStmt().run(sessionKey, `signalr:${topic}`, ts, payload);
+export function queueSignalREvent(sessionKey, topic, ts, payload) {
+  pendingEvents.push([sessionKey, `${RECORDING_PREFIX}${topic}`, ts, payload]);
+  if (!flushTimer) {
+    flushTimer = setTimeout(flushSignalREvents, FLUSH_INTERVAL_MS);
+    flushTimer.unref?.();
+  }
+}
+
+/** Write everything queued. Called by the timer, on stop and on shutdown. */
+export function flushSignalREvents() {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (pendingEvents.length === 0) return 0;
+  const batch = pendingEvents;
+  pendingEvents = [];
+  const insert = stmt(
+    `INSERT INTO session_events (session_key, topic, ts, payload) VALUES (?, ?, ?, ?)`,
+  );
+  const touch = stmt(
+    `UPDATE recordings SET last_ts = MAX(COALESCE(last_ts, 0), ?),
+       first_ts = COALESCE(first_ts, ?) WHERE session_key = ?`,
+  );
+  const lastTs = new Map();
+  getDB().transaction(() => {
+    for (const row of batch) {
+      insert.run(...row);
+      lastTs.set(row[0], { first: lastTs.get(row[0])?.first ?? row[2], last: row[2] });
+    }
+    for (const [key, { first, last }] of lastTs) touch.run(last, first, key);
+  })();
+  return batch.length;
+}
+
+/** `meta` = sessionInfoMeta() of the feed's SessionInfo (recordings.js). */
+export function upsertRecording(sessionKey, meta) {
+  stmt(
+    `INSERT INTO recordings (session_key, name, type, meeting, location, date_start, date_end, updated_at)
+     VALUES (@key, @name, @type, @meeting, @location, @date_start, @date_end, @now)
+     ON CONFLICT(session_key) DO UPDATE SET
+       name = COALESCE(excluded.name, name),
+       type = COALESCE(excluded.type, type),
+       meeting = COALESCE(excluded.meeting, meeting),
+       location = COALESCE(excluded.location, location),
+       date_start = COALESCE(excluded.date_start, date_start),
+       date_end = COALESCE(excluded.date_end, date_end),
+       updated_at = excluded.updated_at`,
+  ).run({
+    key: sessionKey,
+    name: meta.name ?? null,
+    type: meta.type ?? null,
+    meeting: meta.meeting ?? null,
+    location: meta.location ?? null,
+    date_start: meta.date_start ?? null,
+    date_end: meta.date_end ?? null,
+    now: new Date().toISOString(),
+  });
+}
+
+export function setRecordingBounds(sessionKey, firstTs, lastTs, finalisedTs) {
+  stmt(
+    `UPDATE recordings SET first_ts = ?, last_ts = MAX(COALESCE(last_ts, 0), ?),
+       finalised_ts = COALESCE(finalised_ts, ?) WHERE session_key = ?`,
+  ).run(firstTs, lastTs, finalisedTs, sessionKey);
+}
+
+export function markRecordingSnapshot(sessionKey) {
+  stmt(`UPDATE recordings SET has_snapshot = 1 WHERE session_key = ?`).run(sessionKey);
+}
+
+export function markRecordingFinalised(sessionKey, ts) {
+  stmt(
+    `UPDATE recordings SET finalised_ts = COALESCE(finalised_ts, ?) WHERE session_key = ?`,
+  ).run(ts, sessionKey);
+}
+
+/** Newest first. */
+export function listRecordings() {
+  return stmt(`SELECT * FROM recordings ORDER BY date_start DESC`).all();
+}
+
+/**
+ * The newest recording a replay can start from: it has a snapshot, actually
+ * went green, and is over (finalised, or silent for 30 min).
+ */
+export function newestUsableRecording(now = Date.now()) {
+  for (const rec of listRecordings()) {
+    if (!rec.has_snapshot) continue;
+    const over = rec.finalised_ts != null || (rec.last_ts ?? 0) < now - 30 * 60_000;
+    if (!over) continue;
+    if (firstStatusTs(rec.session_key, "Started") == null) continue;
+    return rec;
+  }
+  return null;
+}
+
+/** Recorded rows with fromTs < ts <= toTs, in arrival order. */
+export function getRecordingWindow(sessionKey, fromTs, toTs) {
+  return stmt(
+    `SELECT topic, ts, payload FROM session_events
+     WHERE session_key = ? AND ts > ? AND ts <= ? AND topic LIKE 'signalr:%'
+     ORDER BY ts, rowid`,
+  )
+    .all(sessionKey, fromTs, toTs)
+    .map((r) => ({
+      topic: r.topic.slice(RECORDING_PREFIX.length),
+      ts: r.ts,
+      data: JSON.parse(r.payload),
+    }));
+}
+
+/** The newest snapshot recorded at or before `ts`, or null. */
+export function getRecordingSnapshot(sessionKey, ts = Number.MAX_SAFE_INTEGER) {
+  const row = stmt(
+    `SELECT ts, payload FROM session_events
+     WHERE session_key = ? AND topic = ? AND ts <= ?
+     ORDER BY ts DESC LIMIT 1`,
+  ).get(sessionKey, SNAPSHOT_TOPIC, ts);
+  return row ? { ts: row.ts, data: JSON.parse(row.payload) } : null;
+}
+
+/** When SessionData first reported `status` (e.g. "Started"), or null. */
+export function firstStatusTs(sessionKey, status) {
+  const row = stmt(
+    `SELECT ts FROM session_events
+     WHERE session_key = ? AND topic = 'signalr:SessionData' AND payload LIKE ?
+     ORDER BY ts LIMIT 1`,
+  ).get(sessionKey, `%"SessionStatus":"${status}"%`);
+  return row?.ts ?? null;
+}
+
+/** Session keys with recorded rows but no snapshot (recorded before it was kept). */
+export function recordingsWithoutSnapshot() {
+  return stmt(
+    `SELECT session_key, MIN(ts) AS first_ts, MAX(ts) AS last_ts
+     FROM session_events WHERE topic LIKE 'signalr:%'
+     GROUP BY session_key
+     HAVING SUM(topic = '${SNAPSHOT_TOPIC}') = 0`,
+  ).all();
+}
+
+/** Every recorded payload of one topic for a session, oldest first. */
+export function getRecordedTopic(sessionKey, topic) {
+  return stmt(
+    `SELECT ts, payload FROM session_events
+     WHERE session_key = ? AND topic = ? ORDER BY ts, rowid`,
+  )
+    .all(sessionKey, `${RECORDING_PREFIX}${topic}`)
+    .map((r) => ({ ts: r.ts, data: JSON.parse(r.payload) }));
+}
+
+export function insertRecordedRow(sessionKey, topic, ts, data) {
+  stmt(
+    `INSERT INTO session_events (session_key, topic, ts, payload) VALUES (?, ?, ?, ?)`,
+  ).run(sessionKey, `${RECORDING_PREFIX}${topic}`, ts, JSON.stringify(data));
+}
+
+/** Keep the `keep` newest recordings (a full race weekend by default). */
+export function pruneRecordings(keep = 6) {
+  const doomed = listRecordings().slice(keep);
+  const database = getDB();
+  for (const rec of doomed) {
+    console.log(
+      `[session-db] Pruning recording ${rec.session_key} (${rec.name ?? "?"} ${rec.location ?? ""}, ${rec.date_start?.slice(0, 10) ?? "?"})`,
+    );
+    database.transaction(() => {
+      database
+        .prepare(`DELETE FROM session_events WHERE session_key = ? AND topic LIKE 'signalr:%'`)
+        .run(rec.session_key);
+      database.prepare(`DELETE FROM recordings WHERE session_key = ?`).run(rec.session_key);
+    })();
+  }
+  return doomed.length;
 }
 
 // ── Team radio transcripts ────────────────────────────────────────────────────
