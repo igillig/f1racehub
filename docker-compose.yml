@@ -16,7 +16,11 @@ services:
       - PROXY_MODE=${PROXY_MODE:-auto}
       - REPLAY_SESSION_KEY=${REPLAY_SESSION_KEY}
       - NODE_ENV=${NODE_ENV:-production}
-      - F1_LIVETIMING_TOKEN=${F1_LIVETIMING_TOKEN}
+      # F1 account: the proxy signs in and renews the feed token by itself.
+      # F1_LIVETIMING_TOKEN (copied from a browser) is only the fallback.
+      - F1_USERNAME=${F1_USERNAME:-}
+      - F1_PASSWORD=${F1_PASSWORD:-}
+      - F1_LIVETIMING_TOKEN=${F1_LIVETIMING_TOKEN:-}
       # Team radio transcription. Unset = the clips play with no caption.
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_TRANSCRIBE_MODEL=${OPENAI_TRANSCRIBE_MODEL:-gpt-4o-mini-transcribe}

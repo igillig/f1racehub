@@ -387,6 +387,43 @@ export function markRecordingFinalised(sessionKey, ts) {
   ).run(ts, sessionKey);
 }
 
+export function getRecording(sessionKey) {
+  return stmt(`SELECT * FROM recordings WHERE session_key = ?`).get(sessionKey) ?? null;
+}
+
+/**
+ * Drop what was recorded more than `graceMs` after each session was finalised
+ * (heartbeats and reconnect snapshots of a session the feed kept serving).
+ * The live client no longer records those; this cleans up recordings made
+ * before it stopped. Returns the number of rows deleted.
+ */
+export function trimRecordingTails(graceMs) {
+  const database = getDB();
+  let deleted = 0;
+  for (const rec of listRecordings()) {
+    if (rec.finalised_ts == null) continue;
+    const cutoff = rec.finalised_ts + graceMs;
+    if ((rec.last_ts ?? 0) <= cutoff) continue;
+    database.transaction(() => {
+      deleted += database
+        .prepare(
+          `DELETE FROM session_events
+           WHERE session_key = ? AND topic LIKE 'signalr:%' AND ts > ?`,
+        )
+        .run(rec.session_key, cutoff).changes;
+      database
+        .prepare(
+          `UPDATE recordings SET last_ts = (
+             SELECT MAX(ts) FROM session_events
+             WHERE session_key = ? AND topic LIKE 'signalr:%')
+           WHERE session_key = ?`,
+        )
+        .run(rec.session_key, rec.session_key);
+    })();
+  }
+  return deleted;
+}
+
 /** Newest first. */
 export function listRecordings() {
   return stmt(`SELECT * FROM recordings ORDER BY date_start DESC`).all();

@@ -24,8 +24,11 @@ import {
   upsertRecording,
   markRecordingSnapshot,
   markRecordingFinalised,
+  getRecording,
 } from "./session-store.js";
+import { toUtcISO } from "./state-utils.js";
 import { sessionInfoMeta } from "./recordings.js";
+import { getFeedToken, invalidateFeedToken } from "./f1-auth.js";
 
 const SIGNALR_HOST = "livetiming.formula1.com";
 // SignalR Core (modern ASP.NET Core SignalR). Since ~2025 F1 migrated here and
@@ -120,13 +123,30 @@ export function getRawSignalRDebug() {
 // The key every message is filed under: the session the feed says it is
 // serving, taken from SessionInfo itself rather than from currentState.
 let recordingKey = null;
+// When that session was finalised (UTC ms), if it was.
+let recordingFinalisedAt = null;
+// A finished session is recorded this much longer, then not at all. The feed
+// keeps serving it for hours (until the next one), and every heartbeat and
+// reconnect snapshot would land in it — a race once ended up with 24 h of
+// rows. Same margin the idle supervisor keeps it on screen for.
+export const RECORD_AFTER_FINAL_MS = 30 * 60_000;
+let closedLogged = false;
 
 /** Returns true when the feed moved on to a different session. */
 function noteSessionInfo(info) {
   const key = info?.Key;
   if (key == null) return false;
   const rolledOver = recordingKey !== null && recordingKey !== key;
-  recordingKey = key;
+  if (recordingKey !== key) {
+    recordingKey = key;
+    closedLogged = false;
+    try {
+      recordingFinalisedAt = getRecording(key)?.finalised_ts ?? null;
+    } catch {
+      recordingFinalisedAt = null;
+    }
+  }
+  if (recordingClosed(Date.now())) return rolledOver;
   try {
     upsertRecording(key, sessionInfoMeta(info));
   } catch (err) {
@@ -135,8 +155,42 @@ function noteSessionInfo(info) {
   return rolledOver;
 }
 
+function noteFinalised(ts) {
+  if (recordingKey == null || recordingFinalisedAt != null) return;
+  recordingFinalisedAt = ts;
+  try {
+    markRecordingFinalised(recordingKey, ts);
+  } catch (err) {
+    console.warn(`[signalr] Failed to mark finalised: ${err.message}`);
+  }
+}
+
+/** When a SessionData status series says the session was finalised, or null. */
+function finalisedAtFromSeries(sessionData) {
+  const series = sessionData?.StatusSeries;
+  if (!series) return null;
+  for (const entry of Array.isArray(series) ? series : Object.values(series)) {
+    if (entry?.SessionStatus !== "Finalised") continue;
+    const ms = Date.parse(toUtcISO(entry.Utc) ?? "");
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+function recordingClosed(ts) {
+  const closed =
+    recordingFinalisedAt != null && ts > recordingFinalisedAt + RECORD_AFTER_FINAL_MS;
+  if (closed && !closedLogged) {
+    closedLogged = true;
+    console.log(
+      `[signalr] Session ${recordingKey} was finalised over ${RECORD_AFTER_FINAL_MS / 60000} min ago — no longer recording it`,
+    );
+  }
+  return closed;
+}
+
 function record(topic, data, ts) {
-  if (recordingKey == null) return;
+  if (recordingKey == null || recordingClosed(ts)) return;
   try {
     queueSignalREvent(recordingKey, topic, ts, JSON.stringify(data));
   } catch (err) {
@@ -152,9 +206,12 @@ function record(topic, data, ts) {
 function onSnapshot(result) {
   const ts = Date.now();
   noteSessionInfo(result.SessionInfo);
+  // Connecting to a session that already ended: learn when, from the feed.
+  const finalised = finalisedAtFromSeries(result.SessionData);
+  if (finalised != null) noteFinalised(finalised);
   for (const [topic, data] of Object.entries(result)) recordRawSignalR(topic, data);
   record("__snapshot", result, ts);
-  if (recordingKey != null) {
+  if (recordingKey != null && !recordingClosed(ts)) {
     try {
       markRecordingSnapshot(recordingKey);
     } catch (err) {
@@ -171,11 +228,7 @@ function onDelta(topic, data) {
   const rolledOver = topic === "SessionInfo" && noteSessionInfo(data);
   record(topic, data, ts);
   if (topic === "SessionData" && latestSessionStatus(data) === "Finalised") {
-    try {
-      markRecordingFinalised(recordingKey, ts);
-    } catch (err) {
-      console.warn(`[signalr] Failed to mark finalised: ${err.message}`);
-    }
+    noteFinalised(ts);
   }
   processor?.handle(topic, data, false);
   if (rolledOver) {
@@ -201,46 +254,33 @@ function parseFrames(raw) {
 }
 
 // ── Connection ───────────────────────────────────────────────────────────────
-function extractSubscriptionToken(accessToken) {
-  try {
-    const parts = accessToken.split(".");
-    if (parts.length < 2) return null;
-    const payload = JSON.parse(
-      Buffer.from(parts[1], "base64url").toString("utf8"),
-    );
-    return typeof payload.subscriptionToken === "string"
-      ? payload.subscriptionToken
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Everything the feed needs to authenticate, derived from F1_LIVETIMING_TOKEN.
- * Returns null when there is no token at all. Shared by the live client and by
- * the one-shot liveness probe.
+ * Everything the feed needs to authenticate. The token comes from f1-auth.js:
+ * an automatic sign-in with F1_USERNAME/F1_PASSWORD, or the manual
+ * F1_LIVETIMING_TOKEN. Returns null when there is neither. Shared by the live
+ * client and by the one-shot liveness probe.
  */
-function buildAuthContext({ log = false } = {}) {
-  const token = process.env.F1_LIVETIMING_TOKEN;
-  if (!token) return null;
+async function buildAuthContext({ log = false, forceRenew = false } = {}) {
+  const feedToken = await getFeedToken({ forceRenew });
+  if (!feedToken) return null;
+  const { token, subscriptionToken, source } = feedToken;
 
   // The nested subscription token unlocks the gated .z topics; present it as
-  // a Bearer header. The outer access_token in the query only covers the
-  // public topics. No subscription token = Access/free tier → Position.z and
+  // a Bearer header. The outer token in the query only covers the public
+  // topics. No subscription token = Access/free tier → Position.z and
   // CarData.z get subscribed but deliver 0 messages.
-  const subscriptionToken = extractSubscriptionToken(token);
   if (log && subscriptionToken) {
     console.log(
-      "[signalr] Subscription token found — sending Bearer for gated topics (Position.z/CarData.z)",
+      `[signalr] Token from ${source} — sending Bearer for gated topics (Position.z/CarData.z)`,
     );
   } else if (log) {
     console.warn(
-      "[signalr] No subscription token in F1_LIVETIMING_TOKEN — Position.z/CarData.z will deliver 0 messages",
+      `[signalr] No subscription token (${source}) — Position.z/CarData.z will deliver 0 messages`,
     );
   }
 
   return {
+    source,
     authQS: `authToken=${encodeURIComponent(token)}`,
     subscriptionToken,
     headers: {
@@ -296,6 +336,25 @@ function buildWsUrl(auth, connToken) {
   return `${WS_BASE}?id=${encodeURIComponent(connToken)}&${auth.authQS}${subQS}`;
 }
 
+/**
+ * Auth + negotiate, signing in again once if the feed rejects a token that
+ * came from a sign-in (it may be revoked before its expiry). Returns
+ * `{ auth: null }` when there are no credentials at all.
+ */
+async function authenticateAndNegotiate({ log = false } = {}) {
+  let auth = await buildAuthContext({ log });
+  if (!auth) return { auth: null };
+  let neg = await negotiateConnection(auth);
+  if (neg.status === 401 && auth.source.startsWith("sign-in")) {
+    console.warn("[signalr] Feed rejected the signed-in token — signing in again");
+    invalidateFeedToken();
+    auth = await buildAuthContext({ log, forceRenew: true });
+    if (!auth) return { auth: null };
+    neg = await negotiateConnection(auth);
+  }
+  return { auth, neg };
+}
+
 /** SignalR Core handshake + Subscribe, the first two frames of any connection. */
 function sendHandshake(socket, topics) {
   socket.send(JSON.stringify({ protocol: "json", version: 1 }) + RS);
@@ -312,23 +371,25 @@ function sendHandshake(socket, topics) {
 async function connect() {
   if (!isRunning) return;
 
-  const auth = buildAuthContext({ log: true });
-  if (!auth) {
-    // No token → nothing to connect to (the classic endpoint is dead). Don't
-    // reconnect-spam; the proxy stays on the demo until a token is provided.
-    console.warn(
-      "[signalr] F1_LIVETIMING_TOKEN not set — F1 live timing unavailable (feed gated by F1 since 2025). Skipping SignalR.",
-    );
-    return;
-  }
-
   try {
-    const neg = await negotiateConnection(auth);
+    const { auth, neg } = await authenticateAndNegotiate({ log: true });
+    if (!auth) {
+      // No credentials and no token → nothing to connect to. Don't
+      // reconnect-spam; the proxy stays on the demo.
+      console.warn(
+        "[signalr] No F1 credentials (F1_USERNAME/F1_PASSWORD or F1_LIVETIMING_TOKEN) — live timing unavailable. Skipping SignalR.",
+      );
+      return;
+    }
     if (neg.status === 401) {
-      // Token missing/expired. Manual refresh required — back off long instead
-      // of hammering every 5s.
+      // Expired manual token, or a sign-in that keeps failing. Back off long
+      // instead of hammering every 5 s.
       console.error(
-        "[signalr] Negotiate 401 — F1_LIVETIMING_TOKEN expired or invalid. Refresh it from your browser (see proxy/.env.example). Backing off 5 min.",
+        `[signalr] Negotiate 401 — token (${auth.source}) rejected. ` +
+          (auth.source === "env"
+            ? "Refresh F1_LIVETIMING_TOKEN or set F1_USERNAME/F1_PASSWORD. "
+            : "") +
+          "Backing off 5 min.",
       );
       if (isRunning) scheduleReconnect(300000);
       return;
@@ -436,6 +497,7 @@ export function stopSignalR() {
   processor?.stop();
   processor = null;
   recordingKey = null;
+  recordingFinalisedAt = null;
   flushSignalREvents();
 }
 
@@ -493,19 +555,18 @@ export async function probeLiveSession({ timeoutMs = 15_000 } = {}) {
   // answer and a second socket would be pointless.
   if (isRunning) return { ...getFeedLiveness(), source: "live-client" };
 
-  const auth = buildAuthContext();
-  if (!auth) return { live: null, reason: "no F1_LIVETIMING_TOKEN", source: "probe" };
-
+  let auth;
   let neg;
   try {
-    neg = await negotiateConnection(auth);
+    ({ auth, neg } = await authenticateAndNegotiate());
   } catch (err) {
     return { live: null, reason: `negotiate failed (${err.message})`, source: "probe" };
   }
+  if (!auth) return { live: null, reason: "no F1 credentials", source: "probe" };
   if (neg.status === 401) {
     return {
       live: null,
-      reason: "negotiate 401 — F1_LIVETIMING_TOKEN expired or invalid",
+      reason: `negotiate 401 — token (${auth.source}) rejected`,
       source: "probe",
     };
   }

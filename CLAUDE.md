@@ -47,12 +47,20 @@ The proxy normalizes all sources into a single SSE stream. The frontend never ta
 | `CarData.z` | rpm, speed, gear, throttle, brake, drs | sí (`currentState.car_data`) |
 | `SessionInfo` / `SessionData` | metadata y estado de sesión | sí |
 
-**El feed está cerrado desde 2025.** Es `/signalrcore` (SignalR Core, no el viejo `/signalr`) y requiere un JWT de login de formula1.com en `F1_LIVETIMING_TOKEN` (expira ~4 días; se renueva a mano). Detalles del protocolo que importan:
+**El feed está cerrado desde 2025.** Es `/signalrcore` (SignalR Core, no el viejo `/signalr`) y requiere un JWT de la cuenta de F1 (expira ~4 días). Lo saca solo
+`f1-auth.js` con `F1_USERNAME`/`F1_PASSWORD`: el mismo flujo de PingOne
+(`id.formula1.com`, `response_mode=pi.flow` + PKCE) que usa FastF1. Guarda el
+token en `data/f1-token.json`, vuelve a loguearse 12 h antes de que venza o
+ante un 401, y después de un fallo espera 30 min (para no bloquear la cuenta).
+Si F1 pide un paso extra (verificación, bot check) aborta con el mensaje: no se
+esquiva. `F1_LIVETIMING_TOKEN` (copiado del browser) queda como respaldo.
+`/health` → `f1Auth`. Probar con `node scripts/f1-login.js`. Detalles del
+protocolo que importan:
 
 - Mensajes delimitados por el record separator `0x1e`.
 - El `negotiate` devuelve una cookie de sticky session que el WebSocket **tiene** que devolver, o el load balancer rutea a otro nodo y no llega nada.
 - `User-Agent: BestHTTP` (el del cliente oficial).
-- `Position.z` y `CarData.z` están **gated por entitlement**: necesitan el subscription token interno del JWT enviado como `Authorization: Bearer`, y una cuenta **F1 TV Pro** (Access no alcanza). Sin eso el feed conecta igual y esos dos topics entregan 0 mensajes.
+- `Position.z` y `CarData.z` están **gated por entitlement**: necesitan el subscription token enviado como `Authorization: Bearer`. Sin eso el feed conecta igual y esos dos topics entregan 0 mensajes. **F1 TV Access alcanza** (verificado 2026-11-30: la cuenta es Access Annual y los dos topics entregan); antes se creía que hacía falta Pro.
 - `negotiate` 401 = token vencido → backoff de 5 min.
 - **Los gaps cambian de nombre según el tipo de sesión.** `TimingData` manda
   `TimeDiffToFastest` / `TimeDiffToPositionAhead` (strings) en Practice y
@@ -192,13 +200,13 @@ Set `PROXY_MODE` in `proxy/.env`:
 
 | Mode | Source | Needs credentials? |
 |---|---|---|
-| `auto` / `signalr` | **F1 oficial SignalR** en vivo, replay cuando no hay nada al aire | `F1_LIVETIMING_TOKEN` |
+| `auto` / `signalr` | **F1 oficial SignalR** en vivo, replay cuando no hay nada al aire | `F1_USERNAME`/`F1_PASSWORD` (o `F1_LIVETIMING_TOKEN`) |
 | `replay` | Solo demo (sesión archivada) | No |
 
 `mqtt`, `openf1` y `live-polling` ya no existen: el proxy loguea un warning y
 corre como `auto`.
 
-**Arranque**: con `F1_LIVETIMING_TOKEN` conecta SignalR **sin chequear sesión**
+**Arranque**: con credenciales de F1 conecta SignalR **sin chequear sesión**
 y deja que el feed reporte lo que haya en el aire; el idle supervisor (abajo)
 baja a replay en un minuto si esa sesión ya terminó. Sin token → solo replay,
 sin watchdog (no hay fuente a la que subir).

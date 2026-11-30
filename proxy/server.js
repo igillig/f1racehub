@@ -12,6 +12,7 @@ import {
   recordingReplayNote,
 } from "./replay.js";
 import { backfillRecordingSnapshots } from "./recordings.js";
+import { hasF1Credentials, f1AuthStatus } from "./f1-auth.js";
 import {
   ensureLatestSessionArchived,
   isArchiveDownloading,
@@ -25,6 +26,7 @@ import {
   pruneOpenF1Cache,
   listRecordings,
   pruneRecordings,
+  trimRecordingTails,
   flushSignalREvents,
 } from "./session-store.js";
 import {
@@ -40,6 +42,7 @@ import {
   getFeedLiveness,
   probeLiveSession,
   getRawSignalRDebug,
+  RECORD_AFTER_FINAL_MS,
 } from "./signalr-client.js";
 import { createStreamBuffer, MAX_DELAY_MS } from "./stream-buffer.js";
 
@@ -47,7 +50,7 @@ const PORT = process.env.PORT || 4000;
 
 // Mode: "auto" | "signalr" | "replay".
 // The official F1 SignalR feed is the only live source. "auto" and "signalr"
-// are the same thing: start the feed if there is an F1_LIVETIMING_TOKEN, and
+// are the same thing: start the feed if there are F1 credentials, and
 // let the idle supervisor drop to replay when nothing is on air. OpenF1 is
 // only used through its FREE REST tier (replay archive, calendar, standings).
 // The old "mqtt" / "openf1" / "live-polling" modes were removed with the paid
@@ -431,7 +434,7 @@ async function tryUpgradeToLive() {
     return;
   }
   // Without a token there is no live source to upgrade to.
-  if (!process.env.F1_LIVETIMING_TOKEN) return;
+  if (!hasF1Credentials()) return;
 
   try {
     await upgradeViaFeedProbe();
@@ -572,6 +575,9 @@ async function maintainSessionArchive() {
   }
   try {
     await backfillRecordingSnapshots();
+    const trimmed = trimRecordingTails(RECORD_AFTER_FINAL_MS);
+    if (trimmed > 0)
+      console.log(`[proxy] Trimmed ${trimmed} row(s) recorded after their session ended`);
     const dropped = pruneRecordings();
     if (dropped > 0) console.log(`[proxy] Pruned ${dropped} old recording(s)`);
     switchToNewerRecording();
@@ -709,6 +715,9 @@ const handleRequest = async (req, res) => {
       streamDelay: streamBuffer.stats(),
       archive: archiveHealth(),
       radioTranscription: transcriptionHealth(),
+      // How the feed token is obtained and until when it is good. Never the
+      // token itself.
+      f1Auth: f1AuthStatus(),
     };
     if (mode === "replay" && currentState.session) {
       health.replaySession = {
@@ -1044,15 +1053,15 @@ server.listen(PORT, async () => {
   if (PROXY_MODE === "replay") {
     console.log("[proxy] Override: replay...");
     startReplaySupervised();
-  } else if (process.env.F1_LIVETIMING_TOKEN) {
+  } else if (hasF1Credentials()) {
     // Connect without asking whether anything is on air: the feed reports
     // what it is serving, and the idle supervisor drops to replay within a
     // minute when that session is over.
-    console.log("[proxy] F1 token present — starting SignalR live source");
+    console.log("[proxy] F1 credentials present — starting SignalR live source");
     startSignalR(broadcastSSE, currentState);
   } else {
     console.warn(
-      "[proxy] No F1_LIVETIMING_TOKEN — no live source available, demo only",
+      "[proxy] No F1 credentials (F1_USERNAME/F1_PASSWORD or F1_LIVETIMING_TOKEN) — demo only",
     );
     startReplaySupervised();
   }
