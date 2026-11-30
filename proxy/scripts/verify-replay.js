@@ -6,7 +6,7 @@ import "dotenv/config";
 import { createFeedProcessor, seedState } from "../signalr-processor.js";
 import * as store from "../session-store.js";
 
-const key = Number(process.argv[2]) || store.newestUsableRecording()?.session_key;
+const key = Number(process.argv[2]) || store.usableRecordings()[0]?.session_key;
 const rec = store.listRecordings().find((r) => r.session_key === key);
 if (!rec) {
   console.error(`No recording ${key ?? ""}`);

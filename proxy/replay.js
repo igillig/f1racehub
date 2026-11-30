@@ -21,6 +21,8 @@ import {
   stopRecordingReplay,
   isRecordingReplayRunning,
   recordingReplayKey,
+  bestRecording,
+  recordingReplayNote,
   getRecordingReplayStatus,
   seekRecordingReplay,
 } from "./signalr-replay.js";
@@ -923,10 +925,14 @@ export function getReplaySource() {
  */
 export function replayHasNewerSource() {
   if (!isReplayRunning()) return false;
-  const best = store.newestUsableRecording();
+  // Same check startReplay() makes, window included — anything looser would
+  // restart the demo every maintenance pass onto a recording it then skips.
+  const best = bestRecording();
   if (!best) return false;
-  return recordingReplayKey() !== best.session_key;
+  return recordingReplayKey() !== best.rec.session_key;
 }
+
+export { recordingReplayNote };
 
 export function isReplayUsingDB() {
   return isRecordingReplayRunning() || (replayStarted && dbMode);

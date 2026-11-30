@@ -393,18 +393,17 @@ export function listRecordings() {
 }
 
 /**
- * The newest recording a replay can start from: it has a snapshot, actually
- * went green, and is over (finalised, or silent for 30 min).
+ * Recordings a replay could start from, newest first: they have a snapshot,
+ * actually went green, and are over (finalised, or silent for 30 min).
+ * signalr-replay.js still checks each one has a playable window.
  */
-export function newestUsableRecording(now = Date.now()) {
-  for (const rec of listRecordings()) {
-    if (!rec.has_snapshot) continue;
+export function usableRecordings(now = Date.now()) {
+  return listRecordings().filter((rec) => {
+    if (!rec.has_snapshot) return false;
     const over = rec.finalised_ts != null || (rec.last_ts ?? 0) < now - 30 * 60_000;
-    if (!over) continue;
-    if (firstStatusTs(rec.session_key, "Started") == null) continue;
-    return rec;
-  }
-  return null;
+    if (!over) return false;
+    return firstStatusTs(rec.session_key, "Started") != null;
+  });
 }
 
 /** Recorded rows with fromTs < ts <= toTs, in arrival order. */
@@ -428,6 +427,16 @@ export function getRecordingSnapshot(sessionKey, ts = Number.MAX_SAFE_INTEGER) {
     `SELECT ts, payload FROM session_events
      WHERE session_key = ? AND topic = ? AND ts <= ?
      ORDER BY ts DESC LIMIT 1`,
+  ).get(sessionKey, SNAPSHOT_TOPIC, ts);
+  return row ? { ts: row.ts, data: JSON.parse(row.payload) } : null;
+}
+
+/** The oldest snapshot recorded at or after `ts`, or null. */
+export function getFirstRecordingSnapshotAfter(sessionKey, ts) {
+  const row = stmt(
+    `SELECT ts, payload FROM session_events
+     WHERE session_key = ? AND topic = ? AND ts >= ?
+     ORDER BY ts LIMIT 1`,
   ).get(sessionKey, SNAPSHOT_TOPIC, ts);
   return row ? { ts: row.ts, data: JSON.parse(row.payload) } : null;
 }

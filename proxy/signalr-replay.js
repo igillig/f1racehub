@@ -30,14 +30,53 @@ let windowStart = 0; // recorded ms where playback starts
 let windowEnd = 0; // recorded ms where it loops
 let realStart = 0; // Date.now() matching windowStart + elapsed
 let cursor = 0; // recorded ms already applied
+// Why the last attempt did not play a recording, for /health.
+let lastSkipReason = null;
 
-/** Recorded start/end of the part worth watching. */
+/**
+ * Recorded start/end of the part worth watching, or null with a reason.
+ *
+ * The start needs a snapshot at or before it to rebuild from — the one that
+ * covers the session's start, NOT the newest: the live client keeps
+ * recording snapshots into a session long after it ended (the feed serves it
+ * for hours), and starting from one of those leaves nothing to play.
+ */
 function playbackWindow(r) {
-  const snapshot = store.getRecordingSnapshot(r.session_key);
-  const started = store.firstStatusTs(r.session_key, "Started");
-  const start = Math.max(snapshot?.ts ?? r.first_ts, (started ?? r.first_ts) - PRE_START_MS);
+  const key = r.session_key;
   const end = r.finalised_ts != null ? r.finalised_ts + POST_FINAL_MS : r.last_ts;
+  const started = store.firstStatusTs(key, "Started");
+  let start = (started ?? r.first_ts) - PRE_START_MS;
+  if (!store.getRecordingSnapshot(key, start)) {
+    // Recording began after that point: start at its first snapshot.
+    const first = store.getFirstRecordingSnapshotAfter(key, start);
+    if (!first) return { reason: `${key}: no snapshot before its end` };
+    start = first.ts;
+  }
+  if (!(end > start)) return { reason: `${key}: empty window` };
   return { start, end };
+}
+
+/** The newest recording that can actually be played, with its window. */
+export function bestRecording() {
+  const reasons = [];
+  for (const candidate of store.usableRecordings()) {
+    const window = playbackWindow(candidate);
+    if (window.reason) {
+      reasons.push(window.reason);
+      continue;
+    }
+    lastSkipReason = reasons.length ? `skipped ${reasons.join("; ")}` : null;
+    return { rec: candidate, ...window };
+  }
+  lastSkipReason = reasons.length
+    ? `no playable recording (${reasons.join("; ")})`
+    : "no finished recording with a snapshot";
+  return null;
+}
+
+/** Why the newest recording isn't the one playing, or null. For /health. */
+export function recordingReplayNote() {
+  return lastSkipReason;
 }
 
 function clearState() {
@@ -112,18 +151,18 @@ function loop() {
 /** Start from the newest usable recording. Returns false when there is none. */
 export function startRecordingReplay(broadcast, state) {
   if (running) return true;
-  const candidate = store.newestUsableRecording();
-  if (!candidate) return false;
-
-  rec = candidate;
-  broadcastFn = broadcast;
-  stateRef = state;
-  ({ start: windowStart, end: windowEnd } = playbackWindow(rec));
-  if (!(windowEnd > windowStart)) {
-    console.warn(`[Replay] Recording ${rec.session_key} has an empty window — skipped`);
-    rec = null;
+  const best = bestRecording();
+  if (!best) {
+    console.warn(`[Replay] Not replaying a recording — ${lastSkipReason}`);
     return false;
   }
+  if (lastSkipReason) console.warn(`[Replay] ${lastSkipReason}`);
+
+  rec = best.rec;
+  broadcastFn = broadcast;
+  stateRef = state;
+  windowStart = best.start;
+  windowEnd = best.end;
 
   running = true;
   const gen = ++generation;

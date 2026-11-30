@@ -9,6 +9,7 @@ import {
   seekReplay,
   getReplaySource,
   replayHasNewerSource,
+  recordingReplayNote,
 } from "./replay.js";
 import { backfillRecordingSnapshots } from "./recordings.js";
 import {
@@ -628,6 +629,8 @@ function archiveHealth() {
     downloading: isArchiveDownloading(),
     replayFromDB: isReplayUsingDB(),
     replaySource: getReplaySource(),
+    // Why the newest recording isn't playing, when it isn't.
+    recordingNote: recordingReplayNote(),
   };
   try {
     return {
