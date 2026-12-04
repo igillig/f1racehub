@@ -64,7 +64,6 @@ const RECORD_ONLY_TOPICS = [
   "CurrentTyres",
   "DriverTracker",
   "WeatherDataSeries",
-  "TimingDataF1",
   "PitStop",
 ];
 
