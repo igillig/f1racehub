@@ -313,9 +313,11 @@ async function renew(creds) {
       return token;
     } catch (err) {
       lastFailureAt = Date.now();
-      lastError = err.message;
+      // "fetch failed" alone says nothing: the cause (EAI_AGAIN, ECONNRESET,
+      // a timeout) is what tells DNS from the network from F1.
+      lastError = err.cause?.code ? `${err.message} (${err.cause.code})` : err.message;
       console.error(
-        `${TAG} Sign-in failed: ${err.message} — next attempt in ${FAILURE_BACKOFF_MS / 60000} min`,
+        `${TAG} Sign-in failed: ${lastError} — next attempt in ${FAILURE_BACKOFF_MS / 60000} min`,
       );
       return null;
     } finally {

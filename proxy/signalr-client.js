@@ -316,9 +316,11 @@ async function buildAuthContext({ log = false, forceRenew = false } = {}) {
  * whether to back off (live client) or give up (probe).
  */
 async function negotiateConnection(auth) {
+  // Bounded: a negotiate that never answers would hang the caller for good.
   const negRes = await fetch(`${NEGOTIATE_URL}&${auth.authQS}`, {
     method: "POST",
     headers: auth.headers,
+    signal: AbortSignal.timeout(15_000),
   });
   if (negRes.status === 401) return { status: 401 };
   if (!negRes.ok) throw new Error(`Negotiate failed: ${negRes.status}`);
@@ -574,7 +576,11 @@ export async function probeLiveSession({ timeoutMs = 15_000 } = {}) {
   try {
     ({ auth, neg } = await authenticateAndNegotiate());
   } catch (err) {
-    return { live: null, reason: `negotiate failed (${err.message})`, source: "probe" };
+    return {
+      live: null,
+      reason: `negotiate failed (${err.cause?.code ?? err.name ?? ""} ${err.message})`.trim(),
+      source: "probe",
+    };
   }
   if (!auth) return { live: null, reason: "no F1 credentials", source: "probe" };
   if (neg.status === 401) {
@@ -606,6 +612,10 @@ export async function probeLiveSession({ timeoutMs = 15_000 } = {}) {
       settled = true;
       clearTimeout(timer);
       socket.removeAllListeners();
+      // Closing a socket that is still connecting makes ws emit 'error'; with
+      // no listener left that is an uncaught exception and takes the whole
+      // proxy down (2026-12-01 07:55).
+      socket.on("error", () => {});
       try {
         socket.close();
       } catch {

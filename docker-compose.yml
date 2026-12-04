@@ -27,6 +27,12 @@ services:
       - OPENAI_TRANSLATE_MODEL=${OPENAI_TRANSLATE_MODEL:-gpt-4o-mini}
       - RADIO_TRANSCRIBE=${RADIO_TRANSCRIBE:-true}
       - DB_PATH=/app/data/f1-sessions.db
+    # Public resolvers, not the host's: with Tailscale MagicDNS the host's
+    # resolv.conf points at 100.100.100.100, which containers can't reach, and
+    # every lookup failed with EAI_AGAIN (2026-12-04).
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     volumes:
       - proxy-data:/app/data
     healthcheck:

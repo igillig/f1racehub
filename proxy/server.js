@@ -405,8 +405,14 @@ let lastProbeReason = "";
  * *while* a session is live, so it cannot tell a session started — asking it
  * first is how the proxy once sat in replay through a whole FP2.
  */
+// The watchdog's last answer from the feed, for /health. It only logs when
+// the reason changes, so without this a watchdog that stopped asking looks
+// exactly like one that keeps hearing "nothing on air".
+let lastProbe = null;
+
 async function upgradeViaFeedProbe() {
   const verdict = await probeLiveSession();
+  lastProbe = { at: new Date().toISOString(), live: verdict.live, reason: verdict.reason };
   if (verdict.live !== true) {
     if (verdict.reason !== lastProbeReason) {
       console.log(
@@ -762,6 +768,7 @@ const handleRequest = async (req, res) => {
       signalrRunning: isSignalRRunning(),
       locationSource: currentState.locationSource ?? "none",
       watchdogRunning: sessionWatchdog !== null,
+      watchdogLastProbe: lastProbe,
       // What the official feed says is on air, and why. This is the answer the
       // watchdog and the idle supervisor act on, so it is the first thing to
       // look at when the proxy is in the wrong mode.
