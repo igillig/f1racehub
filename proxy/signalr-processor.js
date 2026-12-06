@@ -897,6 +897,23 @@ export function createFeedProcessor({
     if (changed && broadcastFn) broadcastFn("update", currentStateRef);
   }
 
+  function processDriverRaceInfo(data) {
+    const lines = data?.Lines ?? data;
+    if (!currentStateRef || !lines || typeof lines !== "object") return;
+    const entries = Array.isArray(lines)
+      ? lines.map((l) => [l?.RacingNumber, l])
+      : Object.entries(lines);
+    let changed = false;
+    for (const [driverNum, line] of entries) {
+      if (driverNum == null || String(driverNum).startsWith("_") || !line || typeof line !== "object" || typeof line.IsOut !== "boolean") continue;
+      const entry = ensureTimingEntry(currentStateRef, String(driverNum));
+      if (entry.retired === line.IsOut) continue;
+      entry.retired = line.IsOut;
+      changed = true;
+    }
+    if (changed && broadcastFn) broadcastFn("update", currentStateRef);
+  }
+
   /**
    * RaceControlMessages — real-time flags/penalties. Maps onto the OpenF1
    * race_control_messages shape (date, message, flag, category, scope, sector,
@@ -1092,6 +1109,7 @@ export function createFeedProcessor({
     else if (topic === "Position.z")      processPosition(data);
     else if (topic === "CarData.z")       processCarData(data);
     else if (topic === "PitStopSeries")   processPitStopSeries(data);
+    else if (topic === "DriverRaceInfo")  processDriverRaceInfo(data);
     else if (topic === "TopThree") {
       // Only SessionPart: the podium lines duplicate TimingData. Ignored in a
       // Race/Sprint, where a part would mislabel the session as Qualifying.
