@@ -57,6 +57,7 @@ services:
         # Public origin of the proxy for the SSE stream only, so it skips
         # Next.js. Empty = through the rewrite. See Dockerfile.
         - NEXT_PUBLIC_STREAM_URL=${NEXT_PUBLIC_STREAM_URL:-}
+        - NEXT_PUBLIC_PLACES_EVERY_MIN=${NEXT_PUBLIC_PLACES_EVERY_MIN:-}
         # INTERNAL_PROXY_URL must be a build arg (not just runtime env) because
         # Next.js compiles rewrites into routes-manifest.json during next build.
         - INTERNAL_PROXY_URL=http://f1-prod-api:4000

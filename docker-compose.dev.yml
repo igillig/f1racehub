@@ -17,6 +17,7 @@ services:
       args:
         - NEXT_PUBLIC_PROXY_URL=${NEXT_PUBLIC_PROXY_URL:-}
         - NEXT_PUBLIC_STREAM_URL=${NEXT_PUBLIC_STREAM_URL:-}
+        - NEXT_PUBLIC_PLACES_EVERY_MIN=${NEXT_PUBLIC_PLACES_EVERY_MIN:-}
         - NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL:-https://dev.f1racehub.com}
         # Overrides the prod value so dev dashboard rewrites to the dev proxy container
         - INTERNAL_PROXY_URL=http://f1-dev-api:4000

@@ -23,6 +23,7 @@ jobs:
           echo "REPLAY_SESSION_KEY=${{ vars.REPLAY_SESSION_KEY }}" >> .env
           echo "F1_LIVETIMING_TOKEN=${{ secrets.F1_LIVETIMING_TOKEN }}" >> .env
           echo "NEXT_PUBLIC_STREAM_URL=${{ vars.NEXT_PUBLIC_STREAM_URL }}" >> .env
+          echo "NEXT_PUBLIC_PLACES_EVERY_MIN=${{ vars.NEXT_PUBLIC_PLACES_EVERY_MIN }}" >> .env
           echo "F1_USERNAME=${{ secrets.F1_USERNAME }}" >> .env
           echo "F1_PASSWORD=${{ secrets.F1_PASSWORD }}" >> .env
           echo "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" >> .env

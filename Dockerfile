@@ -21,6 +21,8 @@ ENV NEXT_PUBLIC_PROXY_URL=${NEXT_PUBLIC_PROXY_URL}
 # /api/proxy rewrite like everything else. Same rule: never localhost.
 ARG NEXT_PUBLIC_STREAM_URL=
 ENV NEXT_PUBLIC_STREAM_URL=${NEXT_PUBLIC_STREAM_URL}
+ARG NEXT_PUBLIC_PLACES_EVERY_MIN=
+ENV NEXT_PUBLIC_PLACES_EVERY_MIN=${NEXT_PUBLIC_PLACES_EVERY_MIN}
 
 # Server-side rewrite destination: the internal Docker hostname where the proxy
 # runs. Baked into routes-manifest.json at build time (Next.js evaluates

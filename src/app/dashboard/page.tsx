@@ -26,7 +26,7 @@ import { radioTurns } from "@/lib/radioText";
 import { useTimingSplit } from "@/hooks/useTimingSplit";
 import { sectorCounts } from "@/lib/timingDensity";
 
-const PLACES_EVERY_MS = 3 * 60_000;
+const PLACES_EVERY_MS = (Number(process.env.NEXT_PUBLIC_PLACES_EVERY_MIN) || 5) * 60_000;
 const PLACES_FOR_MS = 8_000;
 
 export default function DashboardPage() {
