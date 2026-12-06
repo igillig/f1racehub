@@ -806,6 +806,12 @@ export function createFeedProcessor({
       const num = String(driverNum);
       const entry = ensureTimingEntry(currentStateRef, num);
 
+      if (driverData.GridPos !== undefined) {
+        const grid = parseInt(driverData.GridPos, 10);
+        entry.grid_position = grid > 0 ? grid : null;
+        changed = true;
+      }
+
       const stints = driverData.Stints;
       if (stints && typeof stints === "object") {
         for (const [stintIdxStr, stintData] of Object.entries(stints)) {
@@ -905,11 +911,16 @@ export function createFeedProcessor({
       : Object.entries(lines);
     let changed = false;
     for (const [driverNum, line] of entries) {
-      if (driverNum == null || String(driverNum).startsWith("_") || !line || typeof line !== "object" || typeof line.IsOut !== "boolean") continue;
+      if (driverNum == null || String(driverNum).startsWith("_") || !line || typeof line !== "object") continue;
       const entry = ensureTimingEntry(currentStateRef, String(driverNum));
-      if (entry.retired === line.IsOut) continue;
-      entry.retired = line.IsOut;
-      changed = true;
+      if (typeof line.IsOut === "boolean" && entry.retired !== line.IsOut) {
+        entry.retired = line.IsOut;
+        changed = true;
+      }
+      if (typeof line.OvertakeState === "number" && entry.overtake_state !== line.OvertakeState) {
+        entry.overtake_state = line.OvertakeState;
+        changed = true;
+      }
     }
     if (changed && broadcastFn) broadcastFn("update", currentStateRef);
   }

@@ -35,7 +35,9 @@ export interface Driver {
   retired: boolean;
   knockedOut: boolean; // Eliminated in qualifying
   currentLap?: number;
-  positionChange?: number;
+  gridPosition?: number;
+  /** SignalR DriverRaceInfo: 2 = just gained a place, 0 = just lost one, 1 = steady. */
+  overtakeState?: number;
   lastLapPersonalBest?: boolean;
   lastLapOverallFastest?: boolean; // Last lap is the session's fastest lap
   bestLapOverallFastest?: boolean; // Best lap is the session's fastest lap
@@ -179,6 +181,8 @@ export interface OpenF1TimingEntry {
   knocked_out: boolean;
   is_pit_out_lap: boolean;
   pit_stop?: PitStop | null;
+  grid_position?: number | null;
+  overtake_state?: number;
   best_sector_1: number | null;
   best_sector_2: number | null;
   best_sector_3: number | null;
