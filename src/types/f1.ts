@@ -36,7 +36,6 @@ export interface Driver {
   knockedOut: boolean; // Eliminated in qualifying
   currentLap?: number;
   gridPosition?: number;
-  /** SignalR DriverRaceInfo: 2 = just gained a place, 0 = just lost one, 1 = steady. */
   overtakeState?: number;
   lastLapPersonalBest?: boolean;
   lastLapOverallFastest?: boolean; // Last lap is the session's fastest lap

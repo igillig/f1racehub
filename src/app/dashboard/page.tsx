@@ -20,10 +20,14 @@ import AppDrawer from "@/components/AppDrawer";
 import FeatureTour from "@/components/FeatureTour";
 import { useF1DataSSE } from "@/hooks/useF1DataSSE";
 import { useBroadcastDelay } from "@/hooks/useBroadcastDelay";
+import { usePeriodicReveal } from "@/hooks/usePeriodicReveal";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { radioTurns } from "@/lib/radioText";
 import { useTimingSplit } from "@/hooks/useTimingSplit";
 import { sectorCounts } from "@/lib/timingDensity";
+
+const PLACES_EVERY_MS = 3 * 60_000;
+const PLACES_FOR_MS = 8_000;
 
 export default function DashboardPage() {
   const { t, language } = useLanguage();
@@ -54,7 +58,12 @@ export default function DashboardPage() {
 
   // Desktop split between the timing table and the map. The circuit's
   // minisector count sets the table's floor, so the counts come from the data.
-  const split = useTimingSplit(sectorCounts(drivers[0]));
+  const places = usePeriodicReveal(
+    drivers.some((d) => d.gridPosition),
+    PLACES_EVERY_MS,
+    PLACES_FOR_MS,
+  );
+  const split = useTimingSplit({ ...sectorCounts(drivers[0]), places: places.open });
   const [hoveredDriverNumber, setHoveredDriverNumber] = useState<string | null>(
     null,
   );
@@ -334,6 +343,7 @@ export default function DashboardPage() {
               onDriverPin={setPinnedDriverNumber}
               expanded={tableExpanded}
               onToggleExpand={() => setTableExpanded((v) => !v)}
+              placesShown={places.shown}
             />
           </div>
 
@@ -342,7 +352,10 @@ export default function DashboardPage() {
               and the table falls back to its intrinsic size. */}
           <div
             className="hidden lg:block lg:flex-none min-h-0 overflow-x-auto"
-            style={{ width: split.width ?? undefined }}
+            style={{
+              width: split.width ?? undefined,
+              transition: split.dragging ? undefined : "width 300ms ease",
+            }}
           >
             <TimingBoard
               drivers={drivers}
@@ -353,6 +366,8 @@ export default function DashboardPage() {
               pinnedDriverNumber={pinnedDriverNumber}
               onDriverPin={setPinnedDriverNumber}
               density={split.density}
+              showPlaces={places.open}
+              placesShown={places.shown}
             />
           </div>
 

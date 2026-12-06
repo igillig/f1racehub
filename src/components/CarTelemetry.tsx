@@ -1,7 +1,6 @@
 "use client";
 
 import { Driver, CarData } from "@/types/f1";
-import { useLanguage } from "@/contexts/LanguageContext";
 
 interface Props {
   driver: Driver;
@@ -9,11 +8,8 @@ interface Props {
 }
 
 export default function CarTelemetry({ driver, data }: Props) {
-  const { t } = useLanguage();
   const teamColor = driver.teamColor || "#666666";
-  const grid = driver.gridPosition;
-  const gained =
-    grid && driver.position > 0 && !driver.retired ? grid - driver.position : null;
+  const drsActive = data.drs >= 10;
   const rpmPercent = Math.min((data.rpm / 14000) * 100, 100);
   const isHighRpm = data.rpm > 11500;
 
@@ -129,26 +125,21 @@ export default function CarTelemetry({ driver, data }: Props) {
 
       <div className="w-px bg-zinc-800 my-3" />
 
-      <div className="flex flex-col items-center justify-center w-16 shrink-0">
+      {/* DRS */}
+      <div className="flex flex-col items-center justify-center w-14 shrink-0">
         <div
-          className={`text-[11px] font-bold tabular-nums px-2 py-1 rounded transition-all duration-200 ${
-            driver.overtakeState === 2
-              ? "bg-green-500/25 text-green-300 ring-1 ring-green-400/60"
-              : driver.overtakeState === 0
-                ? "bg-red-500/25 text-red-300 ring-1 ring-red-400/60"
-                : gained == null
-                  ? "bg-zinc-800/50 text-zinc-600"
-                  : gained > 0
-                    ? "bg-zinc-800/50 text-green-400"
-                    : gained < 0
-                      ? "bg-zinc-800/50 text-red-400"
-                      : "bg-zinc-800/50 text-zinc-400"
+          className={`text-[10px] font-bold tracking-widest px-2 py-1 rounded transition-all duration-200 ${
+            drsActive
+              ? "bg-green-500/20 text-green-400 ring-1 ring-green-500/40"
+              : "bg-zinc-800/50 text-zinc-600"
           }`}
         >
-          {gained == null ? "—" : gained > 0 ? `▲${gained}` : gained < 0 ? `▼${-gained}` : "="}
+          DRS
         </div>
-        <span className="text-[9px] text-zinc-600 uppercase tracking-wide mt-1">
-          {grid ? `${t("driver.grid")} P${grid}` : t("driver.grid")}
+        <span
+          className={`text-[9px] mt-1 ${drsActive ? "text-green-500" : "text-zinc-600"}`}
+        >
+          {drsActive ? "OPEN" : "—"}
         </span>
       </div>
     </div>

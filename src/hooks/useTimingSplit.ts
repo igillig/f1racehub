@@ -5,6 +5,7 @@ import {
   densityForWidth,
   fullTableWidth,
   minTableWidth,
+  placesExtraWidth,
   type Density,
   type SectorCounts,
 } from "@/lib/timingDensity";
@@ -110,10 +111,11 @@ export function useTimingSplit(counts: SectorCounts): Split {
     if (share === null) setShare(readStoredShare() ?? DEFAULT_TABLE_SHARE);
   }, [share]);
 
+  const extra = placesExtraWidth(counts);
   const width =
     available === null || share === null
       ? null
-      : (dragWidth ?? clamp(share * available, available));
+      : (dragWidth ?? clamp(share * available + extra, available));
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
@@ -141,7 +143,7 @@ export function useTimingSplit(counts: SectorCounts): Split {
       const up = (e: PointerEvent) => {
         if (frame) cancelAnimationFrame(frame);
         const final = clamp(startWidth + (e.clientX - startX), container);
-        const nextShare = final / container;
+        const nextShare = (final - extra) / container;
         setShare(nextShare);
         setDragWidth(null);
         setDragging(false);
@@ -155,7 +157,7 @@ export function useTimingSplit(counts: SectorCounts): Split {
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", up);
     },
-    [width, available, clamp],
+    [width, available, clamp, extra],
   );
 
   const reset = useCallback(() => {

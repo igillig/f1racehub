@@ -8,6 +8,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { useGapPrimary } from "@/hooks/useGapPrimary";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUpDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 import {
   DENSITY,
@@ -18,6 +19,8 @@ import {
 interface TimingBoardProps {
   /** How much the table has given up to the map. See @/lib/timingDensity. */
   density?: Density;
+  showPlaces?: boolean;
+  placesShown?: boolean;
   drivers: Driver[];
   sessionName?: string;
   qualifyingPart?: number;
@@ -40,6 +43,8 @@ export default function TimingBoard({
   pinnedDriverNumber,
   onDriverPin,
   density = 0,
+  showPlaces = false,
+  placesShown = false,
 }: TimingBoardProps) {
   const { t } = useLanguage();
 
@@ -192,6 +197,7 @@ export default function TimingBoard({
     s1: s1Count,
     s2: s2Count,
     s3: s3Count,
+    places: showPlaces,
   });
 
   return (
@@ -208,6 +214,7 @@ export default function TimingBoard({
           <div
             className="grid gap-3 px-3 py-2 bg-muted/30 text-xs text-muted-foreground uppercase tracking-wider font-medium border-b border-border overflow-y-hidden [scrollbar-gutter:stable]"
             style={{
+              transition: "grid-template-columns 300ms ease",
               gridTemplateColumns: gridCols,
               // Mirrors the 3px accent border every row carries, so both boxes
               // are the same width and the `1fr` sector columns land on the
@@ -216,7 +223,12 @@ export default function TimingBoard({
             }}
           >
             <div className="text-right">{t("timing.pos")}</div>
-            <div>{t("timing.driver")}</div>
+            <div className="relative">
+              {t("timing.driver")}
+              {showPlaces && (
+                <span className={cn("absolute right-0 w-[46px] text-center transition-opacity duration-300", placesShown ? "opacity-100" : "opacity-0")}>+/-</span>
+              )}
+            </div>
             {level.pit && (
               <div className="text-center">{t("timing.pit")}</div>
             )}
@@ -264,6 +276,8 @@ export default function TimingBoard({
                         onPin={onDriverPin}
                         gapPrimary={gapPrimary}
                         density={density}
+                        showPlaces={showPlaces}
+                        placesShown={placesShown}
                       />
                     </motion.div>
                   );
@@ -303,6 +317,8 @@ export default function TimingBoard({
             onHover={() => {}}
             gapPrimary={gapPrimary}
             density={density}
+            showPlaces={showPlaces}
+            placesShown={placesShown}
           />
         </div>
       )}

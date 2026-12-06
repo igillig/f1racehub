@@ -9,6 +9,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { useGapPrimary, type GapPrimary } from "@/hooks/useGapPrimary";
 import { usePitStopFlash } from "@/hooks/usePitStopFlash";
 import { Pin, Expand, Shrink, ArrowUpDown } from "lucide-react";
+import { PlacesBadge, hasPlaces } from "@/components/DriverRow";
 
 interface Props {
   drivers: Driver[];
@@ -20,6 +21,7 @@ interface Props {
   onDriverPin?: (n: string | null) => void;
   expanded?: boolean;
   onToggleExpand?: () => void;
+  placesShown?: boolean;
 }
 
 const SECTOR_COLORS: Record<SectorStatus, string> = {
@@ -89,6 +91,7 @@ function DriverRowMobile({
   hasFastestLap,
   gapPrimary,
   docked = false,
+  placesShown = false,
   onToggle,
   onPin,
 }: {
@@ -100,6 +103,7 @@ function DriverRowMobile({
   gapPrimary: GapPrimary;
   /** True for the copy docked to an edge, so it does not claim to be the row. */
   docked?: boolean;
+  placesShown?: boolean;
   onToggle: () => void;
   onPin: () => void;
 }) {
@@ -171,9 +175,26 @@ function DriverRowMobile({
         </div>
 
         {/* Tire + age */}
-        <div className="w-11 flex-shrink-0 flex items-center gap-1 mx-1">
-          <img src={tireSrc} alt={tireKey} className="w-5 h-5 flex-shrink-0" />
-          <span className="text-[11px] text-zinc-500 font-mono tabular-nums">{driver.tire.age}</span>
+        <div className="relative w-11 flex-shrink-0 mx-1">
+          <div
+            className={cn(
+              "flex items-center gap-1 transition-opacity duration-300",
+              placesShown && hasPlaces(driver) ? "opacity-0" : "opacity-100",
+            )}
+          >
+            <img src={tireSrc} alt={tireKey} className="w-5 h-5 flex-shrink-0" />
+            <span className="text-[11px] text-zinc-500 font-mono tabular-nums">{driver.tire.age}</span>
+          </div>
+          {hasPlaces(driver) && (
+            <div
+              className={cn(
+                "absolute inset-0 flex items-center justify-center transition-opacity duration-300",
+                placesShown ? "opacity-100" : "opacity-0",
+              )}
+            >
+              <PlacesBadge driver={driver} />
+            </div>
+          )}
         </div>
 
         {/* Pit status */}
@@ -318,6 +339,7 @@ export default function MobileTimingBoard({
   onDriverPin,
   expanded = false,
   onToggleExpand,
+  placesShown = false,
 }: Props) {
   const { t } = useLanguage();
   const { gapPrimary, toggle: toggleGapPrimary } = useGapPrimary(sessionName);
@@ -461,8 +483,13 @@ export default function MobileTimingBoard({
         <span className="w-12 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase mx-1">
           {t("timing.driver") || "PILOTO"}
         </span>
-        <span className="w-11 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase mx-1 truncate">
-          {t("timing.tireShort")}
+        <span className="relative w-11 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase mx-1 truncate">
+          <span className={cn("transition-opacity duration-300", placesShown ? "opacity-0" : "opacity-100")}>
+            {t("timing.tireShort")}
+          </span>
+          <span className={cn("absolute inset-0 transition-opacity duration-300", placesShown ? "opacity-100" : "opacity-0")}>
+            +/-
+          </span>
         </span>
         <span className="w-8 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase">
           {t("timing.pit")}
@@ -507,6 +534,7 @@ export default function MobileTimingBoard({
               isPinned={pinnedDriverNumber === d.driverNumber}
               hasFastestLap={hasFastestLap(d)}
               gapPrimary={gapPrimary}
+              placesShown={placesShown}
               onToggle={() => toggleExpand(d.driverNumber)}
               onPin={() => togglePin(d.driverNumber)}
             />
@@ -529,6 +557,7 @@ export default function MobileTimingBoard({
             isPinned
             hasFastestLap={hasFastestLap(pinnedDriver)}
             gapPrimary={gapPrimary}
+            placesShown={placesShown}
             docked
             onToggle={() => {
               const row = cardRef.current?.querySelector<HTMLElement>(

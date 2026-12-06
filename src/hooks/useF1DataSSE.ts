@@ -776,7 +776,10 @@ export function useF1DataSSE({
                 ? entry.knocked_out
                 : (existing?.knockedOut ?? false),
             currentLap: entry.lap_number || existing?.currentLap,
-            gridPosition: entry.grid_position ?? existing?.gridPosition,
+            gridPosition:
+              sessionTypeRef.current === "Race" || sessionTypeRef.current === "Sprint"
+                ? (entry.grid_position ?? existing?.gridPosition)
+                : undefined,
             overtakeState: entry.overtake_state ?? existing?.overtakeState,
             trackProgress,
             trackX: carDataRef.current[num]?.x ?? existing?.trackX,

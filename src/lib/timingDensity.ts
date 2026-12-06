@@ -38,11 +38,13 @@ const LAST_COLUMN = 90;
 const PIT_COLUMN = 47;
 const TIRE_COLUMN = 99;
 const POSITION_COLUMN = 32;
+export const PLACES_COLUMN = 46;
 
 export interface SectorCounts {
   s1: number;
   s2: number;
   s3: number;
+  places?: boolean;
 }
 
 /** Minisector count per sector, from whichever driver has reported segments. */
@@ -75,7 +77,7 @@ function columnWidths(level: Density, counts: SectorCounts): number[] {
 
   return [
     POSITION_COLUMN,
-    driver,
+    driver + (counts.places ? PLACES_COLUMN : 0),
     ...(pit ? [PIT_COLUMN] : []),
     ...(tire ? [TIRE_COLUMN] : []),
     GAP_COLUMN,
@@ -94,7 +96,7 @@ export function gridColumns(level: Density, counts: SectorCounts): string {
 
   return [
     `${POSITION_COLUMN}px`,
-    `${driver}px`,
+    `${driver + (counts.places ? PLACES_COLUMN : 0)}px`,
     ...(pit ? [`${PIT_COLUMN}px`] : []),
     ...(tire ? [`${TIRE_COLUMN}px`] : []),
     `${GAP_COLUMN}px`,
@@ -103,6 +105,10 @@ export function gridColumns(level: Density, counts: SectorCounts): string {
     `minmax(${counts.s2 * segment}px, 1fr)`,
     `minmax(${counts.s3 * segment}px, 1fr)`,
   ].join(" ");
+}
+
+export function placesExtraWidth(counts: SectorCounts): number {
+  return counts.places ? PLACES_COLUMN : 0;
 }
 
 /** The width a level needs before anything would be clipped. */

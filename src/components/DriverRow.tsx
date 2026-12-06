@@ -23,6 +23,8 @@ interface DriverRowProps {
   gapPrimary?: "gap" | "interval";
   /** How much the table has given up to the map. See @/lib/timingDensity. */
   density?: Density;
+  showPlaces?: boolean;
+  placesShown?: boolean;
 }
 
 // Empty time format placeholder
@@ -129,6 +131,49 @@ function TireCompound({
         </span>
       </div>
     </div>
+  );
+}
+
+export function hasPlaces(driver: Driver): boolean {
+  return !!driver.gridPosition && !driver.retired && driver.position > 0;
+}
+
+function PlacesGained({ driver, shown }: { driver: Driver; shown: boolean }) {
+  if (!hasPlaces(driver)) return null;
+  return (
+    <span
+      className={cn(
+        "absolute right-0 top-1/2 -translate-y-1/2 w-[46px] flex justify-center transition-opacity duration-300",
+        shown ? "opacity-100" : "opacity-0",
+      )}
+      title={`Grid P${driver.gridPosition}`}
+    >
+      <PlacesBadge driver={driver} />
+    </span>
+  );
+}
+
+export function PlacesBadge({ driver }: { driver: Driver }) {
+  const gained = (driver.gridPosition ?? 0) - driver.position;
+  const flash = driver.overtakeState === 2 ? "up" : driver.overtakeState === 0 ? "down" : null;
+  return (
+    <span
+      className={cn(
+        "flex items-center gap-1 rounded px-1.5 py-0.5 text-sm font-bold tabular-nums leading-none whitespace-nowrap transition-colors duration-300",
+        flash === "up" && "bg-green-500/30 text-green-300",
+        flash === "down" && "bg-red-500/30 text-red-300",
+        !flash && gained > 0 && "text-green-500",
+        !flash && gained < 0 && "text-red-500",
+        !flash && gained === 0 && "text-zinc-500",
+      )}
+    >
+      {gained === 0 ? "=" : (
+        <>
+          <span className="text-xs">{gained > 0 ? "▲" : "▼"}</span>
+          <span>{Math.abs(gained)}</span>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -264,6 +309,8 @@ export default function DriverRow({
   onPin,
   gapPrimary = "gap",
   density = 0,
+  showPlaces = false,
+  placesShown = false,
 }: DriverRowProps) {
   const { t } = useLanguage();
 
@@ -336,10 +383,12 @@ export default function DriverRow({
         !eliminated && inEliminationZone && "bg-red-950/60",
       )}
       style={{
+        transition: "grid-template-columns 300ms ease",
         gridTemplateColumns: gridColumns(density, {
           s1: s1Count,
           s2: s2Count,
           s3: s3Count,
+          places: showPlaces,
         }),
         borderLeft: isPinned
           ? `3px solid ${teamColor}`
@@ -388,6 +437,7 @@ export default function DriverRow({
         <span className="font-f1 font-medium text-foreground truncate">
           {driver.code}
         </span>
+        {showPlaces && <PlacesGained driver={driver} shown={placesShown} />}
         {/* Pin overlay — shown on row hover or when pinned */}
         <div
           className={cn(
