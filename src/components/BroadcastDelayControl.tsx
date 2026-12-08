@@ -11,22 +11,11 @@ import {
 interface Props {
   seconds: number;
   onChange: (seconds: number) => void;
-  /** The delay is set but the stream doesn't reach that far back yet. */
   syncing: boolean;
 }
 
-/**
- * How long to let a figure settle before applying it. Each change costs a
- * reconnect — the proxy has to pick a new starting point — and dragging the
- * slider across the range would otherwise ask for sixty of them.
- */
 const COMMIT_AFTER_MS = 400;
 
-/**
- * Sets how far behind live the dashboard runs. Closed it is a pill in the top
- * bar that always says which it is — someone who set a delay and forgot should
- * not be left thinking the data is late.
- */
 export default function BroadcastDelayControl({
   seconds,
   onChange,
@@ -36,8 +25,6 @@ export default function BroadcastDelayControl({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  // The figure under the pointer, which the panel and the pill follow
-  // immediately; the stream is only told once it stops moving.
   const [draft, setDraft] = useState(seconds);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -58,7 +45,6 @@ export default function BroadcastDelayControl({
     [onChange],
   );
 
-  // Click elsewhere or press Escape and the panel closes, like the map's.
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -125,8 +111,6 @@ export default function BroadcastDelayControl({
             ))}
           </div>
 
-          {/* Nudges either side of the slider: lining the dashboard up with a
-              broadcast is done by eye, a second at a time. */}
           <div className="flex items-center gap-2">
             <Nudge
               label={t("delay.less")}

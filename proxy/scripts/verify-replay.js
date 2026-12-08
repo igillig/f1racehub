@@ -1,7 +1,3 @@
-// Play a whole recording through the live processor, as fast as possible, and
-// print what the dashboard would show at a few points and at the end.
-//
-//   node scripts/verify-replay.js [session_key]   (from proxy/, uses DB_PATH)
 import "dotenv/config";
 import { createFeedProcessor, seedState } from "../signalr-processor.js";
 import * as store from "../session-store.js";

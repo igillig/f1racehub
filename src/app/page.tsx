@@ -66,10 +66,7 @@ export default function HomePage() {
     return () => clearInterval(id);
   }, []);
 
-  // When the session start time arrives, poll the proxy health until it confirms
-  // live data is flowing (mode !== "replay"), then redirect to the dashboard.
-  // This avoids landing on the dashboard showing demo data just because the
-  // countdown hit zero — the proxy might not have switched sources yet.
+  // At session start, wait until the proxy is actually live before redirecting, or the dashboard opens on the demo.
   useEffect(() => {
     if (!isLive) return;
 

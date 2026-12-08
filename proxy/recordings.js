@@ -1,17 +1,9 @@
-/**
- * Live feed recordings: session metadata from the feed, and the one-off repair
- * of sessions recorded before the Subscribe snapshot was kept.
- *
- * Log tag: [recordings]
- */
-
 import { API_BASE, fetchJSON } from "./openf1-rest.js";
 import { offsetToMs, feedDateToMs } from "./signalr-processor.js";
 import * as store from "./session-store.js";
 
 const TAG = "[recordings]";
 
-/** The `recordings` row fields, from a SignalR SessionInfo. */
 export function sessionInfoMeta(info) {
   if (!info) return {};
   const offsetMs = offsetToMs(info.GmtOffset);
@@ -29,7 +21,6 @@ export function sessionInfoMeta(info) {
   };
 }
 
-/** A SignalR-shaped SessionInfo from an OpenF1 /sessions row (UTC dates). */
 function sessionInfoFromOpenF1(s) {
   if (!s) return null;
   return {
@@ -48,7 +39,6 @@ function sessionInfoFromOpenF1(s) {
   };
 }
 
-/** A SignalR-shaped DriverList from OpenF1 /drivers rows. */
 function driverListFromOpenF1(rows) {
   const list = {};
   for (const d of rows) {
@@ -65,17 +55,11 @@ function driverListFromOpenF1(rows) {
   return list;
 }
 
-/**
- * What else only the snapshot carries, from the OpenF1 archive when present.
- * Deltas only say what *changes*: in a race, a driver who holds his grid slot
- * never gets a Position, the starting tyres only change at the first stop,
- * and TotalLaps is not repeated. Without these the order, tyres and lap
- * counter would be wrong until something moved.
- */
+// Deltas only carry changes: without the grid, starting tyres and TotalLaps from the snapshot,
+// order, tyres and lap counter stay wrong until something moves.
 function startingStateFromOpenF1(key, drivers, sessionType) {
   const out = {};
 
-  // First position OpenF1 recorded per driver = where they started.
   const start = new Map();
   for (const row of store.getTopicRows(key, "position")) {
     const num = String(row.driver_number);
@@ -89,7 +73,6 @@ function startingStateFromOpenF1(key, drivers, sessionType) {
   });
   out.TimingData = { Lines: lines };
 
-  // First stint per driver.
   const firstStint = new Map();
   for (const s of store.getTopicRows(key, "stints")) {
     const num = String(s.driver_number);
@@ -110,7 +93,6 @@ function startingStateFromOpenF1(key, drivers, sessionType) {
     out.TimingAppData = { Lines: appLines };
   }
 
-  // Race distance (the winner's lap count) — only races have one.
   if (/^(race|sprint)$/i.test(sessionType ?? "")) {
     const laps = store.getTopicRows(key, "laps");
     const total = laps.reduce((max, l) => Math.max(max, l.lap_number || 0), 0);
@@ -120,17 +102,7 @@ function startingStateFromOpenF1(key, drivers, sessionType) {
   return out;
 }
 
-/**
- * Give every recording that lacks one a synthetic starting snapshot.
- *
- * Sessions recorded before the Subscribe snapshot was kept have every delta
- * but no base: driver names, teams and colours only ever come in the snapshot
- * (DriverList deltas carry just `{"Line": n}`). The recorded SessionInfo
- * provides the session (Path included, which radio URLs need); OpenF1 — the
- * archived copy, else its free REST — provides the drivers. Idempotent:
- * once a session has a snapshot it is skipped; one that cannot be completed
- * yet is retried on the next run.
- */
+// Recordings without a Subscribe snapshot get a synthetic one: DriverList deltas carry only { Line }.
 export async function backfillRecordingSnapshots() {
   let repaired = 0;
   for (const rec of store.recordingsWithoutSnapshot()) {
@@ -184,11 +156,7 @@ export async function backfillRecordingSnapshots() {
   return repaired;
 }
 
-/**
- * The session's SessionInfo, merged from every recorded message about it.
- * Only messages carrying this key (or no key at all): a connection that
- * stayed open into the next session recorded that one's SessionInfo too.
- */
+// Only this session's messages: a connection that stayed open recorded the next one's SessionInfo too.
 function recordedSessionInfo(key) {
   const own = store
     .getRecordedTopic(key, "SessionInfo")

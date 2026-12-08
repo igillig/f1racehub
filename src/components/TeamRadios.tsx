@@ -23,7 +23,6 @@ function formatTimeAgo(utc: string): string {
   return `${Math.floor(diffSec / 3600)}h ago`;
 }
 
-// Audio frequency bars component
 function AudioWaveform({
   color,
   isAnimating,
@@ -62,7 +61,6 @@ function AudioWaveform({
   );
 }
 
-// Play/Stop button icons
 function PlayIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
@@ -98,15 +96,13 @@ function LoadingIcon() {
 
 export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
   const { t, language } = useLanguage();
-  // Keyed by clip URL, not list index: a new radio landing during playback
-  // shifts every index down and the highlight used to jump to another clip.
+  // Keyed by clip URL: a new radio shifts every index during playback.
   const [playingPath, setPlayingPath] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isActuallyPlaying, setIsActuallyPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Clean up audio on unmount
   useEffect(() => {
     return () => {
       audioRef.current?.pause();
@@ -124,7 +120,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
     const audio = audioRef.current;
     if (!audio) return;
 
-    // Clicking the clip that's already playing stops it
     if (playingPath === path) {
       audio.pause();
       resetPlayback();
@@ -154,9 +149,7 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
 
   return (
     <div className="h-full flex flex-col">
-      {/* Persistent, DOM-attached audio element. iOS Safari is unreliable when
-          playing detached `new Audio()` instances, so the clip is played through
-          this element instead. */}
+      {/* DOM-attached: iOS Safari plays detached `new Audio()` unreliably. */}
       <audio
         ref={audioRef}
         preload="auto"
@@ -177,7 +170,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
         }}
       />
 
-      {/* Radio list */}
       <div className="flex-1 overflow-y-auto">
         {radios.length > 0 ? (
           radios.map((radio, index) => {
@@ -185,8 +177,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
             const teamColor = TEAM_COLORS[driverInfo.team] || "#888";
             const isPlaying = playingPath === radio.path;
             const turns = radioTurns(radio, language);
-            // Only a clip that just arrived can still be with the
-            // transcriber; an old one without text is one that has none.
             const awaitingTranscript =
               turns.length === 0 &&
               Date.now() - new Date(radio.utc).getTime() < 120_000;
@@ -199,7 +189,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
                 }`}
                 onClick={() => handlePlay(radio.path)}
               >
-                {/* Play/Stop button - cleaner design */}
                 <button
                   className={`w-8 h-8 rounded-full flex items-center justify-center transition-all flex-shrink-0 border-2 ${
                     isPlaying
@@ -216,7 +205,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
                   )}
                 </button>
 
-                {/* Driver info */}
                 <div className="shrink-0 mt-0.5">
                   <DriverTag
                     code={driverInfo.code}
@@ -226,7 +214,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
                   />
                 </div>
 
-                {/* Transcript + playback progress */}
                 <div className="flex-1 min-w-0 flex flex-col gap-1 py-0.5">
                   {turns.length > 0 ? (
                     <div className="flex flex-col gap-0.5">
@@ -236,10 +223,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
                           className="text-[11px] leading-snug text-zinc-300 line-clamp-2"
                           title={turn.text}
                         >
-                          {/* Only a clip with two voices carries roles, and
-                              then the tag is what makes it readable: the
-                              driver speaks as themselves, the pit wall as
-                              "ING". */}
                           {turn.speaker !== "unknown" && (
                             <span
                               className="mr-1 font-medium"
@@ -260,9 +243,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
                       ))}
                     </div>
                   ) : (
-                    // No caption yet: the clip is still with the transcriber,
-                    // or transcription is off. Either way the row keeps the
-                    // waveform it has always had.
                     <div className="flex items-center gap-2">
                       <AudioWaveform
                         color={teamColor}
@@ -294,7 +274,6 @@ export default function TeamRadios({ radios, drivers }: TeamRadiosProps) {
                   </div>
                 </div>
 
-                {/* Time ago */}
                 <span className="text-[10px] text-zinc-500 tabular-nums flex-shrink-0 mt-1">
                   {formatTimeAgo(radio.utc)}
                 </span>

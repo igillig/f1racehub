@@ -16,12 +16,10 @@ const LanguageContext = createContext<LanguageContextType | undefined>(
 
 const translations = {
   es: {
-    // TopBar
     "beta.tooltip": "App en desarrollo. Si experimentás demoras o desconexiones, refrescá en unos segundos.",
     "topbar.laps": "Vuelta",
     "topbar.of": "de",
 
-    // TimingBoard
     "timing.driver": "Piloto",
     "timing.pos": "POS",
     "timing.pit": "PIT",
@@ -38,14 +36,12 @@ const translations = {
     "timing.waiting": "Esperando datos de pilotos...",
     "timing.lastLap": "Últ. Vuelta",
     "timing.bestLap": "Mejor",
-    // Cabeceras de la tabla mobile: las columnas no dan para la palabra entera.
     "timing.gapShort": "DIF.",
     "timing.intervalShort": "INT.",
     "timing.lastLapShort": "ÚLT.",
     "timing.waitingData": "Esperando datos...",
     "driver.lastLap": "Última Vuelta",
 
-    // DriverRow
     "driver.inPit": "En boxes",
     "driver.pitOut": "Vuelta de salida",
     "driver.pitStopTime": "Parada en boxes: {{time}} s",
@@ -79,12 +75,10 @@ const translations = {
     "driver.intermediate": "Intermedio",
     "driver.wet": "Lluvia",
 
-    // RaceControl
     "raceControl.title": "Control de Carrera",
     "raceControl.lap": "Vuelta {{lap}}",
     "raceControl.noMessages": "No hay mensajes",
 
-    // RaceControl - Categories (from API)
     "raceControl.category.Flag": "Bandera",
     "raceControl.category.SafetyCar": "Safety Car",
     "raceControl.category.CarEvent": "Evento de Auto",
@@ -92,7 +86,6 @@ const translations = {
     "raceControl.category.TrackLimits": "Límites de Pista",
     "raceControl.category.Other": "Otro",
 
-    // RaceControl - Flag messages (translate common patterns)
     "raceControl.flag.green": "BANDERA VERDE",
     "raceControl.flag.yellow": "BANDERA AMARILLA",
     "raceControl.flag.doubleYellow": "DOBLE BANDERA AMARILLA",
@@ -102,7 +95,6 @@ const translations = {
     "raceControl.flag.blackWhite": "BANDERA BLANCA Y NEGRA",
     "raceControl.flag.black": "BANDERA NEGRA",
 
-    // RaceControl - Common message patterns
     "raceControl.msg.trackLimits": "LÍMITES DE PISTA",
     "raceControl.msg.safetyCarDeployed": "SAFETY CAR DESPLEGADO",
     "raceControl.msg.safetyCarEnding": "SAFETY CAR FINALIZANDO",
@@ -116,13 +108,11 @@ const translations = {
     "raceControl.msg.clear": "DESPEJADO",
     "raceControl.msg.allClear": "TODO DESPEJADO",
 
-    // TeamRadios
     "teamRadios.title": "Radio de Equipos",
     "teamRadios.noRadios": "No hay comunicaciones",
     "teamRadios.transcribing": "transcribiendo…",
     "teamRadios.engineer": "ING:",
 
-    // TrackViolations
     "violations.title": "Violaciones de Pista",
     "violations.noViolations": "No hay violaciones",
     "violations.violation": "Violación",
@@ -130,7 +120,6 @@ const translations = {
     "violations.deleted": "Tiempo eliminado",
     "violations.deletedPlural": "Tiempos eliminados",
 
-    // TrackMap
     "timing.tireShort": "NEU",
     "map.view": "Vista del mapa",
     "map.viewTop": "Cenital",
@@ -153,7 +142,6 @@ const translations = {
     "map.generatedOutlineHint":
       "El plano oficial de este circuito no está disponible. El trazado se reconstruyó con una vuelta real y puede tener imprecisiones.",
 
-    // Footer
     "footer.madeWith": "Hecho con",
     "footer.support": "Apoyar",
     "footer.version": "Versión",
@@ -175,7 +163,6 @@ const translations = {
     "footer.disclaimer":
       "Este sitio no está afiliado, asociado, autorizado, respaldado por, o de ninguna manera oficialmente conectado con Formula 1, FIA, o cualquiera de sus subsidiarias o afiliados.",
 
-    // Error messages
     "error.offline": "Sistema temporalmente fuera de servicio",
     "error.retrying":
       "Cuando el servicio esté operativo serás redirigido automáticamente",
@@ -192,7 +179,6 @@ const translations = {
     "mode.signalrDegradedDesc":
       "Hay inconvenientes con el proveedor de cronometraje oficial. Algunos datos (mini-sectores, tiempo restante, eliminados) pueden llegar con delay o faltar.",
 
-    // Track status
     "status.allClear": "Despejado",
     "status.yellow": "Bandera Amarilla",
     "status.green": "Bandera Verde",
@@ -202,7 +188,6 @@ const translations = {
     "status.vscEnding": "VSC Finalizando",
     "status.chequered": "Bandera a Cuadros",
 
-    // Session types
     "session.title": "Sesión",
     "session.remaining": "Restante",
     "session.lap": "Vuelta",
@@ -214,7 +199,6 @@ const translations = {
     "session.sprint": "Sprint",
     "session.noActive": "No hay sesión activa",
 
-    // Weather
     "weather.trackTemp": "Temperatura de Pista",
     "weather.airTemp": "Temperatura del Aire",
     "weather.humidity": "Humedad",
@@ -222,21 +206,18 @@ const translations = {
     "weather.dry": "Condiciones secas",
     "weather.wind": "Viento",
 
-    // Dashboard tabs
     "tab.map": "Mapa",
     "split.resize": "Arrastrá para repartir el espacio entre la tabla y el mapa. Doble clic para volver al reparto por defecto.",
     "tab.control": "Control",
     "tab.limits": "Límites",
     "tab.radio": "Radio",
 
-    // Alert strip labels
     "alert.raceControl": "Control de Carrera",
     "alert.violations": "Violaciones",
     "alert.radio": "Radio",
     "alert.playRadio": "Reproducir la radio",
     "alert.stopRadio": "Detener la radio",
 
-    // Drawer nav
     "drawer.stats": "Estadísticas",
     "drawer.standings": "Campeonato",
     "drawer.calendar": "Calendario",
@@ -245,7 +226,6 @@ const translations = {
     "drawer.soon": "Pronto",
     "drawer.language": "Idioma",
 
-    // Standings / Championship
     "standings.title": "Campeonato Mundial",
     "standings.heading":
       "Clasificación F1 {{year}}: Mundial de Pilotos y Constructores",
@@ -255,11 +235,9 @@ const translations = {
     "standings.unavailable": "Clasificación no disponible",
     "standings.source": "Datos: OpenF1",
 
-    // Viewers
     "viewers.watching": "Viendo ahora",
     "viewers.count": "{{count}} espectadores",
 
-    // Retraso de transmisión
     "delay.title": "Retraso de transmisión",
     "delay.live": "EN VIVO",
     "delay.tooltip": "Retraso de transmisión — sincronizar con la TV",
@@ -270,7 +248,6 @@ const translations = {
     "delay.less": "Un segundo menos",
     "delay.more": "Un segundo más",
 
-    // Feature tour
     "tour.delay.title": "Nuevo: sincronizá con tu transmisión",
     "tour.delay.content":
       "Este fin de semana (GP de México) estamos probando una función nueva. Atrasá la telemetría con este control para que coincida con lo que ves en la TV.",
@@ -279,7 +256,6 @@ const translations = {
     "tour.skip": "Saltar",
     "tour.last": "Listo",
 
-    // Landing page
     "landing.nextRace": "Próxima Carrera",
     "landing.startsIn": "Comienza En",
     "landing.liveNow": "En Curso",
@@ -298,12 +274,10 @@ const translations = {
       "Se conectará automáticamente cuando comience la sesión",
   },
   en: {
-    // TopBar
     "beta.tooltip": "App under development. If you experience delays or disconnections, refresh in a few seconds.",
     "topbar.laps": "Lap",
     "topbar.of": "of",
 
-    // TimingBoard
     "timing.driver": "Driver",
     "timing.pos": "POS",
     "timing.pit": "PIT",
@@ -320,14 +294,12 @@ const translations = {
     "timing.waiting": "Waiting for driver data...",
     "timing.lastLap": "Last Lap",
     "timing.bestLap": "Best",
-    // Mobile table headers: the columns cannot fit the full word.
     "timing.gapShort": "GAP",
     "timing.intervalShort": "INT.",
     "timing.lastLapShort": "LAST",
     "timing.waitingData": "Waiting for data...",
     "driver.lastLap": "Last Lap",
 
-    // DriverRow
     "driver.inPit": "In pit",
     "driver.pitOut": "Pit out lap",
     "driver.pitStopTime": "Pit stop: {{time}} s",
@@ -360,12 +332,10 @@ const translations = {
     "driver.hard": "Hard",
     "driver.intermediate": "Intermediate",
     "driver.wet": "Wet",
-    // RaceControl
     "raceControl.title": "Race Control",
     "raceControl.lap": "Lap {{lap}}",
     "raceControl.noMessages": "No messages",
 
-    // RaceControl - Categories (from API)
     "raceControl.category.Flag": "Flag",
     "raceControl.category.SafetyCar": "Safety Car",
     "raceControl.category.CarEvent": "Car Event",
@@ -373,7 +343,6 @@ const translations = {
     "raceControl.category.TrackLimits": "Track Limits",
     "raceControl.category.Other": "Other",
 
-    // RaceControl - Flag messages (keep in English as standard)
     "raceControl.flag.green": "GREEN FLAG",
     "raceControl.flag.yellow": "YELLOW FLAG",
     "raceControl.flag.doubleYellow": "DOUBLE YELLOW FLAG",
@@ -383,7 +352,6 @@ const translations = {
     "raceControl.flag.blackWhite": "BLACK AND WHITE FLAG",
     "raceControl.flag.black": "BLACK FLAG",
 
-    // RaceControl - Common message patterns
     "raceControl.msg.trackLimits": "TRACK LIMITS",
     "raceControl.msg.safetyCarDeployed": "SAFETY CAR DEPLOYED",
     "raceControl.msg.safetyCarEnding": "SAFETY CAR ENDING",
@@ -397,13 +365,11 @@ const translations = {
     "raceControl.msg.clear": "CLEAR",
     "raceControl.msg.allClear": "ALL CLEAR",
 
-    // TeamRadios
     "teamRadios.title": "Team Radios",
     "teamRadios.noRadios": "No communications",
     "teamRadios.transcribing": "transcribing…",
     "teamRadios.engineer": "ENG:",
 
-    // TrackViolations
     "violations.title": "Track Violations",
     "violations.noViolations": "No violations",
     "violations.violation": "Violation",
@@ -411,7 +377,6 @@ const translations = {
     "violations.deleted": "Time deleted",
     "violations.deletedPlural": "Times deleted",
 
-    // TrackMap
     "timing.tireShort": "TYRE",
     "map.view": "Map view",
     "map.viewTop": "Top-down",
@@ -434,7 +399,6 @@ const translations = {
     "map.generatedOutlineHint":
       "The official layout for this circuit is not available. The outline was reconstructed from a real lap and may be imprecise.",
 
-    // Footer
     "footer.madeWith": "Made with",
     "footer.support": "Support",
     "support.title": "Support the project",
@@ -456,7 +420,6 @@ const translations = {
     "footer.disclaimer":
       "This site is not affiliated, associated, authorized, endorsed by, or in any way officially connected with Formula 1, FIA, or any of its subsidiaries or affiliates.",
 
-    // Error messages
     "error.offline": "System temporarily unavailable",
     "error.retrying":
       "You will be redirected automatically when the service is back online",
@@ -471,7 +434,6 @@ const translations = {
     "mode.signalrDegradedDesc":
       "There are issues with the official timing provider. Some data (mini-sectors, remaining time, eliminations) may be delayed or missing.",
 
-    // Track status
     "status.allClear": "All Clear",
     "status.yellow": "Yellow Flag",
     "status.green": "Green Flag",
@@ -481,7 +443,6 @@ const translations = {
     "status.vscEnding": "VSC Ending",
     "status.chequered": "Chequered Flag",
 
-    // Session types
     "session.title": "Session",
     "session.remaining": "Remaining",
     "session.lap": "Lap",
@@ -493,7 +454,6 @@ const translations = {
     "session.sprint": "Sprint",
     "session.noActive": "No Active Session",
 
-    // Weather
     "weather.trackTemp": "Track Temperature",
     "weather.airTemp": "Air Temperature",
     "weather.humidity": "Humidity",
@@ -501,21 +461,18 @@ const translations = {
     "weather.dry": "Dry conditions",
     "weather.wind": "Wind",
 
-    // Dashboard tabs
     "tab.map": "Map",
     "split.resize": "Drag to split the space between the table and the map. Double-click to restore the default split.",
     "tab.control": "Control",
     "tab.limits": "Limits",
     "tab.radio": "Radio",
 
-    // Alert strip labels
     "alert.raceControl": "Race Control",
     "alert.violations": "Violations",
     "alert.radio": "Radio",
     "alert.playRadio": "Play the radio message",
     "alert.stopRadio": "Stop the radio message",
 
-    // Drawer nav
     "drawer.stats": "Statistics",
     "drawer.standings": "Standings",
     "drawer.calendar": "Calendar",
@@ -524,7 +481,6 @@ const translations = {
     "drawer.soon": "Soon",
     "drawer.language": "Language",
 
-    // Standings / Championship
     "standings.title": "World Championship",
     "standings.heading":
       "F1 {{year}} Standings: Drivers’ and Constructors’ Championship",
@@ -534,11 +490,9 @@ const translations = {
     "standings.unavailable": "Standings unavailable",
     "standings.source": "Data: OpenF1",
 
-    // Viewers
     "viewers.watching": "Watching now",
     "viewers.count": "{{count}} viewers",
 
-    // Broadcast delay
     "delay.title": "Broadcast delay",
     "delay.live": "LIVE",
     "delay.tooltip": "Broadcast delay — sync with TV",
@@ -549,7 +503,6 @@ const translations = {
     "delay.less": "One second less",
     "delay.more": "One second more",
 
-    // Feature tour
     "tour.delay.title": "New: sync with your broadcast",
     "tour.delay.content":
       "We're trialling a new feature this weekend (Mexico GP). Hold the telemetry back with this control so it matches what you see on TV.",
@@ -558,7 +511,6 @@ const translations = {
     "tour.skip": "Skip",
     "tour.last": "Done",
 
-    // Landing page
     "landing.nextRace": "Next Race",
     "landing.startsIn": "Starts In",
     "landing.liveNow": "Live Now",
@@ -595,7 +547,6 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     const dict = translations[language] as Record<string, string>;
     let text = dict[key] || key;
 
-    // Replace {{param}} placeholders with values
     if (params) {
       Object.entries(params).forEach(([param, value]) => {
         text = text.replace(new RegExp(`{{${param}}}`, "g"), String(value));

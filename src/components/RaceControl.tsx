@@ -8,12 +8,10 @@ interface RaceControlProps {
 }
 
 function getFlagIcon(message: string) {
-  // Check most specific patterns first to avoid partial matches
-  // CHEQUERED contains "RED" so must be checked before RED FLAG
+  // CHEQUERED contains "RED": check it first.
   if (message.includes("CHEQUERED")) return "🏁";
   if (message.includes("BLACK AND WHITE")) return "⚑";
   if (message.includes("DOUBLE YELLOW")) return "🟡";
-  // Now check simpler patterns
   if (message.includes("YELLOW")) return "🟡";
   if (message.includes("RED FLAG")) return "🔴";
   if (message.includes("GREEN")) return "🟢";
@@ -35,16 +33,13 @@ function formatTime(utc: string) {
   }
 }
 
-// Translate Race Control messages intelligently
 function translateMessage(
   message: string,
   t: (key: string, params?: Record<string, string | number>) => string
 ): string {
   let translated = message;
 
-  // Translation patterns - order matters (most specific first)
   const patterns = [
-    // Most specific patterns first to avoid partial matches
     { regex: /CHEQUERED FLAG/gi, key: "raceControl.flag.chequered" },
     { regex: /DOUBLE YELLOW FLAG/gi, key: "raceControl.flag.doubleYellow" },
     { regex: /BLACK AND WHITE FLAG/gi, key: "raceControl.flag.blackWhite" },
@@ -55,17 +50,13 @@ function translateMessage(
     { regex: /SAFETY CAR ENDING/gi, key: "raceControl.msg.safetyCarEnding" },
     { regex: /VSC DEPLOYED/gi, key: "raceControl.msg.vscDeployed" },
     { regex: /VSC ENDING/gi, key: "raceControl.msg.vscEnding" },
-    // The 2026 rules replaced DRS with the override, and the feed changed
-    // wording with them: both OpenF1 /v1/race_control and SignalR
-    // RaceControlMessages now say "OVERTAKE ENABLED" / "OVERTAKE DISABLED".
-    // The DRS patterns stay for replays of sessions from before the change.
+    // 2026 replaced DRS with OVERTAKE ENABLED/DISABLED; the DRS patterns stay for older replays.
     { regex: /OVERTAKE ENABLED/gi, key: "raceControl.msg.overtakeEnabled" },
     { regex: /OVERTAKE DISABLED/gi, key: "raceControl.msg.overtakeDisabled" },
     { regex: /DRS ENABLED/gi, key: "raceControl.msg.drsEnabled" },
     { regex: /DRS DISABLED/gi, key: "raceControl.msg.drsDisabled" },
     { regex: /TRACK LIMITS/gi, key: "raceControl.msg.trackLimits" },
     { regex: /ALL CLEAR/gi, key: "raceControl.msg.allClear" },
-    // Simpler patterns last
     { regex: /YELLOW FLAG/gi, key: "raceControl.flag.yellow" },
     { regex: /GREEN FLAG/gi, key: "raceControl.flag.green" },
     { regex: /RED FLAG/gi, key: "raceControl.flag.red" },

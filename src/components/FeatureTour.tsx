@@ -5,18 +5,9 @@ import { Joyride, STATUS } from "react-joyride";
 import type { EventData, Locale, Step } from "react-joyride";
 import { useLanguage } from "@/contexts/LanguageContext";
 
-/**
- * One shared key holds every tour a viewer has seen, so a new feature never
- * adds another key to localStorage.
- *
- * Each tour is only offered during its rollout window. The broadcast-delay
- * hint goes out with the Mexico GP weekend and retires 30 days later — after
- * that it is old news and never shows again, seen or not.
- */
 const STORAGE_KEY = "f1-dashboard-tours-seen";
 
 const TOUR_ID = "broadcast-delay";
-// Friday of the Mexico GP weekend, the day the feature ships for testing.
 const TOUR_SHIPPED_AT = Date.UTC(2026, 9, 30);
 const TOUR_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const TOUR_EXPIRES_AT = TOUR_SHIPPED_AT + TOUR_LIFETIME_MS;
@@ -38,7 +29,6 @@ function writeSeen(seen: SeenTour[]) {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seen));
   } catch {
-    // Private mode or blocked storage — the tour just shows again next visit.
   }
 }
 
@@ -46,7 +36,6 @@ export default function FeatureTour() {
   const { t } = useLanguage();
   const [run, setRun] = useState(false);
 
-  // Offer the tour once, and only while it is still inside its rollout window.
   useEffect(() => {
     if (Date.now() >= TOUR_EXPIRES_AT) return;
     if (!readSeen().some((s) => s.id === TOUR_ID)) setRun(true);

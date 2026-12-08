@@ -1,46 +1,12 @@
-/**
- * Team radio transcription, in English and Spanish.
- *
- * Every radio clip the dashboard shows is a URL to a short mp3. This module
- * turns that into text with OpenAI's speech-to-text API, renders it in both
- * site languages, and caches the lot in SQLite keyed by the clip URL: a replay
- * loop (or a second viewer, or a proxy restart) never pays for the same clip
- * twice.
- *
- * Flow: a source pushes a clip into `state.team_radio` -> calls `enrichRadios`
- * -> cached text is attached in place immediately, anything missing is queued
- * -> when a job finishes, the entry gets its `transcript` fields and the state
- * is re-broadcast. Nothing here ever blocks the live path.
- *
- * The clip is transcribed verbatim (a Spanish radio stays Spanish), then
- * translated so the UI can show whichever language the viewer picked:
- *   transcript     — what was actually said
- *   transcript_en  — English rendering
- *   transcript_es  — Spanish rendering
- */
-
 import path from "path";
 import { getRadioTranscript, saveRadioTranscript } from "./session-store.js";
 
 const TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions";
 const CHAT_URL = "https://api.openai.com/v1/chat/completions";
-// gpt-transcribe is the current recommended STT model ($0.0045/min) and the
-// only one that takes `keywords`, which is what keeps "we take the hard" from
-// coming out as "we take the jar" on a noisy clip. The gpt-4o-* transcribe
-// models still work through this env var but are deprecated upstream.
 const MODEL = process.env.OPENAI_TRANSCRIBE_MODEL || "gpt-transcribe";
 const SUPPORTS_KEYWORDS = MODEL.startsWith("gpt-transcribe");
 const TRANSLATE_MODEL = process.env.OPENAI_TRANSLATE_MODEL || "gpt-4o-mini";
-// Team radio is conducted in English — that is the working language on the
-// pit wall, and it is what the feed carries.
-//
-// Saying so matters: left to detect freely, the model sometimes decides a
-// noisy English clip is Welsh or Dutch and the whole line comes out as
-// nonsense. Declaring the language removes that failure mode outright.
-//
-// OPENAI_TRANSCRIBE_LANGUAGES takes a comma-separated list if a session ever
-// needs more (a driver switching to Spanish or Italian would otherwise come
-// back as an English approximation of what they said, not their own words).
+// Declaring English stops the model from occasionally deciding a noisy clip is Welsh or Dutch.
 const LANGUAGE = process.env.OPENAI_TRANSCRIBE_LANGUAGE || null;
 const EXPECTED_LANGUAGES = (process.env.OPENAI_TRANSCRIBE_LANGUAGES || "en")
   .split(",")
@@ -50,20 +16,16 @@ const EXPECTED_LANGUAGES = (process.env.OPENAI_TRANSCRIBE_LANGUAGES || "en")
 const CONCURRENCY = 2;
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 10_000;
-const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // OpenAI's upload limit
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const AUDIO_TIMEOUT_MS = 20_000;
 const API_TIMEOUT_MS = 60_000;
 
-// Pushes the model towards pit-wall vocabulary instead of the plain English
-// words that sound alike.
 const PROMPT =
   "Formula 1 team radio between a driver and their race engineer. " +
   "Expect jargon: box box box, in lap, out lap, undercut, overcut, DRS, " +
   "VSC, safety car, yellow flag, blue flags, delta, lift and coast, " +
   "tyre deg, soft, medium, hard, inters, push now, copy that, mode push.";
 
-// Literal terms the model should expect to hear. Sent as `keywords` to
-// gpt-transcribe; folded into the prompt for the older models.
 const JARGON_KEYWORDS = [
   "box box box",
   "in lap",
@@ -187,8 +149,6 @@ const TRANSLATE_SYSTEM = [
   "anything outside the JSON.",
 ].join("\n");
 
-// Short strings speech models emit for silence or engine noise. Treated as
-// "no speech" rather than shown as a caption.
 const HALLUCINATIONS = new Set([
   "you",
   "thank you.",
@@ -200,20 +160,16 @@ const HALLUCINATIONS = new Set([
   "...",
 ]);
 
-// url -> { text, en, es } | PENDING | FAILED
 const PENDING = Symbol("pending");
 const FAILED = Symbol("failed");
 const memo = new Map();
 
 const queue = [];
-const queued = new Set(); // urls with a job in flight or waiting
-// Translation (not transcription) that failed for good. In memory only: one
-// retry per proxy run is fine, an endless re-queue loop is not.
+// Translations that failed for good: one retry per run, not an endless re-queue.
+const queued = new Set();
 const translateGaveUp = new Set();
 let active = 0;
 
-// Latest state/broadcast seen, so a job that finishes late can patch whatever
-// the proxy is serving now.
 let liveState = null;
 let liveBroadcast = null;
 
@@ -223,10 +179,6 @@ export function isTranscriptionEnabled() {
   );
 }
 
-/**
- * Attach known transcripts to `state.team_radio` and queue the rest.
- * Safe to call on every radio push — cheap and idempotent.
- */
 export function enrichRadios(stateRef, broadcastFn) {
   if (!stateRef || !Array.isArray(stateRef.team_radio)) return;
   liveState = stateRef;
@@ -245,10 +197,6 @@ export function enrichRadios(stateRef, broadcastFn) {
 
     if (cached) {
       if (apply(radio, cached)) patched = true;
-      // Transcribed before the bilingual pass existed, or its translation
-      // failed: fill in the missing language without re-sending the audio.
-      // `segments` missing entirely = cached before the speaker split
-      // existed; re-run the text-only pass to fill it in.
       if (
         cached.text &&
         (!cached.en || !cached.es || !Array.isArray(cached.segments)) &&
@@ -284,11 +232,6 @@ export function enrichRadios(stateRef, broadcastFn) {
   pump();
 }
 
-/**
- * Who said it and when, for the translation prompt: a line is much easier to
- * read as racing talk when you know it is lap 34 of a race and the speaker is
- * the Ferrari driver.
- */
 function describeClip(stateRef, radio) {
   const driver = stateRef.drivers?.[String(radio.driver_number)];
   const parts = [];
@@ -307,12 +250,6 @@ function describeClip(stateRef, radio) {
   return parts.join(", ");
 }
 
-/**
- * Literal terms to prime the transcription with: the jargon list plus the
- * names actually on track this session. Driver surnames and team names are
- * exactly what a noisy clip mangles, and they are the words a caption is
- * read for.
- */
 function clipKeywords(stateRef) {
   const names = new Set();
   for (const driver of Object.values(stateRef.drivers || {})) {
@@ -326,8 +263,7 @@ function clipKeywords(stateRef) {
   const circuit =
     stateRef.session?.circuit_short_name || stateRef.session?.location;
   if (circuit) names.add(circuit);
-  // Keyword values may not contain line breaks or angle brackets, or the
-  // whole request is rejected.
+  // Keywords with line breaks or angle brackets get the whole request rejected.
   return [...JARGON_KEYWORDS, ...names]
     .map((k) =>
       String(k)
@@ -337,7 +273,6 @@ function clipKeywords(stateRef) {
     .filter(Boolean);
 }
 
-/** Drops the in-memory cache (the SQLite one survives). */
 export function resetTranscriptionCache() {
   memo.clear();
   queue.length = 0;
@@ -352,7 +287,6 @@ function enqueue(job) {
   queue.push(job);
 }
 
-/** Writes the three fields onto a state entry. Returns true if it changed. */
 function apply(radio, data) {
   let changed = false;
   const fields = {
@@ -366,8 +300,6 @@ function apply(radio, data) {
       changed = true;
     }
   }
-  // Who said what, in order. Only worth sending when the clip actually has
-  // two voices — a single turn is already covered by the flat fields.
   const segments = Array.isArray(data.segments) ? data.segments : [];
   if (segments.length > 1) {
     const serialised = JSON.stringify(segments);
@@ -392,15 +324,12 @@ function lookup(url) {
   if (!row) return undefined;
 
   if (row.status === "ok" || row.status === "empty") {
-    // null (not []) when the column is empty: that is how a row cached
-    // before the speaker split is told apart from one with a single turn.
     let segments = null;
     if (row.segments) {
       try {
         const parsed = JSON.parse(row.segments);
         if (Array.isArray(parsed)) segments = parsed;
       } catch {
-        /* a malformed row just means no turn split */
       }
     }
     const data = {
@@ -412,7 +341,6 @@ function lookup(url) {
     memo.set(url, data);
     return data;
   }
-  // A previous run gave up on this clip — don't burn attempts forever.
   if ((row.attempts || 0) >= MAX_ATTEMPTS) {
     memo.set(url, FAILED);
     return FAILED;
@@ -422,8 +350,7 @@ function lookup(url) {
 
 function pump() {
   while (active < CONCURRENCY && queue.length > 0) {
-    // Newest clip first: on a bulk historical load the one at the top of the
-    // list is the one the viewer is looking at.
+    // Newest clip first: it is the one the viewer is looking at.
     const job = queue.pop();
     active++;
     runJob(job)
@@ -471,8 +398,6 @@ async function runJob(job) {
     console.error(`[radio-tx] giving up on ${job.url}: ${err.message}`);
     queued.delete(job.url);
     if (job.kind === "translate") {
-      // The transcript itself is fine — only the translation is missing. The
-      // UI falls back to the original words, so leave the row as it is.
       translateGaveUp.add(job.url);
       return;
     }
@@ -504,7 +429,6 @@ function persist(job, data, status) {
 function applyToLiveState(url, data) {
   if (!liveState || !Array.isArray(liveState.team_radio)) return;
   const entry = liveState.team_radio.find((r) => r?.recording_url === url);
-  // The clip may have aged out of the 30-item window while we were working.
   if (!entry) return;
   if (apply(entry, data) && liveBroadcast) liveBroadcast("update", liveState);
 }
@@ -516,7 +440,6 @@ async function transcribeClip(url, job) {
   try {
     name = path.basename(new URL(url).pathname) || name;
   } catch {
-    /* keep the default */
   }
   form.append("file", new Blob([buffer], { type: "audio/mpeg" }), name);
   form.append("model", MODEL);
@@ -524,14 +447,12 @@ async function transcribeClip(url, job) {
 
   const keywords = job?.keywords?.length ? job.keywords : JARGON_KEYWORDS;
   if (SUPPORTS_KEYWORDS) {
-    // Structured term hints — far stronger than naming them in the prompt.
     for (const keyword of keywords) form.append("keywords[]", keyword);
     form.append(
       "prompt",
       job?.context ? `${PROMPT} This clip: ${job.context}.` : PROMPT,
     );
-    // `languages` replaces the singular `language` on this model; sending
-    // both is rejected.
+    // `languages` replaces `language` on this model; sending both is rejected.
     const expected = LANGUAGE ? [LANGUAGE] : EXPECTED_LANGUAGES;
     for (const code of expected) form.append("languages[]", code);
   } else {
@@ -562,8 +483,6 @@ async function transcribeClip(url, job) {
   const raw = typeof json.text === "string" ? json.text : "";
   const text = sanitise(raw);
   if (!text && raw.trim()) {
-    // Kept visible: this is the noise filter firing, and a real radio line
-    // landing here is the one way it can go wrong.
     console.log(`[radio-tx] discarded as noise: ${raw.trim().slice(0, 60)}`);
   }
   return text;
@@ -581,7 +500,6 @@ async function fetchAudio(url) {
   return buf;
 }
 
-/** One call for both languages — the clip is a sentence, not a document. */
 async function translate(text, context) {
   const res = await fetch(CHAT_URL, {
     method: "POST",
@@ -595,8 +513,6 @@ async function translate(text, context) {
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: TRANSLATE_SYSTEM },
-        // Who is speaking and when, so the model reads the line as part of a
-        // session instead of as a stray sentence. Data, not instructions.
         {
           role: "user",
           content: context
@@ -629,7 +545,6 @@ async function translate(text, context) {
 
   return {
     segments,
-    // Flat renderings stay the contract for anything that shows one line.
     en: segments
       .map((seg) => seg.en)
       .filter(Boolean)

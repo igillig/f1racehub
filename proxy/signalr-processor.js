@@ -1,14 +1,5 @@
-/**
- * The SignalR message handlers: feed messages in, OpenF1-shaped state out.
- *
- * One processor per consumer. The live client owns one and a replay of a
- * recorded session owns another, so the same code applies a message whether it
- * just arrived or was recorded weeks ago — and the replay's SessionInfo never
- * leaks into the live client's idea of what is on air.
- *
- * Log tag: [signalr]
- */
-
+// Feed messages in, OpenF1-shaped state out. One processor per consumer (live client, replay),
+// so a replay's SessionInfo never leaks into the live client's idea of what is on air.
 import zlib from "zlib";
 import {
   ensureTimingEntry,
@@ -18,23 +9,11 @@ import {
 } from "./state-utils.js";
 import { enrichRadios } from "./radio-transcriber.js";
 
-// ── Helpers ─────────────────────────────────────────────────────────────────
-
-/**
- * DriverList.PublicIdRight is a Cloudinary public id on media.formula1.com
- * ("common/f1/2026/haasf1team/rafcam01/2026haasf1teamrafcam01right").
- * c_thumb + g_face crops the portrait to a square around the face, which is
- * what the map avatar circle needs.
- */
 function headshotFromPublicId(publicId) {
   if (typeof publicId !== "string" || !publicId.trim()) return null;
   return `https://media.formula1.com/image/upload/c_thumb,g_face,w_240,h_240/q_auto/${publicId.trim()}.png`;
 }
 
-/**
- * Parse an F1 lap/sector time string ("1:23.456" or "23.456") to seconds.
- * Returns null if the string is empty, zero, or unparseable.
- */
 function parseF1Time(value) {
   if (!value || typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -51,73 +30,43 @@ function parseF1Time(value) {
   return isNaN(v) || v <= 0 ? null : v;
 }
 
-/**
- * Parse an F1 gap/interval string ("+1.151", "LAPPED", "+1 LAP", "") into the
- * shape the frontend's formatGap expects: null for the leader (empty diff),
- * a number of seconds for a numeric gap, or the raw string for lapped cars.
- */
 function parseTimeDiff(value) {
   if (value == null) return null;
   const s = String(value).trim();
-  if (!s) return null; // leader: TimeDiffToFastest is empty
-  // Race: the leader's GapToLeader AND IntervalToPositionAhead both carry the
-  // lap counter ("LAP 13"), not a gap. Verified on Las Vegas 2026 (P1 sends
-  // gap="LAP 13", int="LAP 13"). Without this the leader's gap column showed
-  // the lap number.
+  if (!s) return null;
+  // The leader gets the lap counter ("LAP 13") instead of a gap; lapped cars get "1 L".
   if (/^lap\s*\d+$/i.test(s)) return null;
-  // Lapped cars: the race feed writes "1 L" / "2 L"; normalise to the "+N LAP"
-  // shape the frontend already parses (formatGap passes strings through and the
-  // race sort keys off "LAP"). Quali sends "+1 LAP" / "LAPPED" already.
   const lapsDown = s.match(/^(\d+)\s*L$/i);
   if (lapsDown) {
     const n = parseInt(lapsDown[1], 10);
     return `+${n} LAP${n > 1 ? "S" : ""}`;
   }
-  if (/lap/i.test(s)) return s; // "+1 LAP" / "LAPPED" — keep as string
+  if (/lap/i.test(s)) return s;
   const num = parseFloat(s.replace(/^\+/, ""));
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
-/** TrackStatus.Status codes. The chequered flag is not one of them. */
 const STATUS_TO_FLAG = {
   1: "GREEN",
   2: "YELLOW",
   4: "SC",
   5: "RED",
   6: "VSC",
-  7: "VSC ENDING", // delta still active until AllClear
+  7: "VSC ENDING",
 };
 
-// ── Is a session actually on air? ────────────────────────────────────────────
-// SessionData.StatusSeries carries the session's own status; SessionInfo
-// carries the scheduled window in circuit-local time plus the offset to UTC.
-// (OpenF1 can't answer this: its REST returns 401 while a session is live.)
-
-// "Aborted" is a red flag — suspended, but very much on air.
+// Aborted = red flag: suspended, still on air.
 const FEED_STATUS_LIVE = new Set(["Started", "Aborted", "Suspended"]);
-// Deliberately NOT "Finished" or "Inactive": verified against Las Vegas
-// Qualifying 2026, where the status goes Started → Finished → Inactive →
-// Started again at every segment break. Only "Finalised" (and ArchiveStatus
-// "Complete") mean the session itself is done.
+// "Finished" is not the end: in qualifying it fires after every segment.
 const FEED_STATUS_OVER = new Set(["Finalised"]);
-// The feed publishes the upcoming session before its scheduled start; being
-// connected a few minutes early is what makes lights-out look instant.
 const FEED_PRE_SESSION_MS = 5 * 60_000;
 const FEED_POST_SESSION_MS = 30 * 60_000;
-// A session whose own status still says it is running counts as live this long
-// past its scheduled end: rain or red flags can push a session well beyond its
-// slot (a race may run up to 3 h of total time). Past that, a "Started" is a
-// status that never got closed, not a session.
+// Rain or red flags can run a session well past its slot.
 const FEED_MAX_OVERRUN_MS = 3 * 60 * 60_000;
-// The chequered flag: "Finished" marks the session (or, in Qualifying, a
-// segment) as finished, so the newest one is when the session really ended.
-// Not "Finalised" (results confirmed, ~6 min later) nor "Ends" (the feed
-// closing the session, ~25 min later) — verified at Lusail FP3 2026:
-// Finished 15:30:00, Finalised 15:36:37, Ends 15:55:00. Counting the grace
-// from "Ends" held the finished session on screen until 16:25.
+// Real end = newest "Finished" (the chequered flag; in qualifying, Q3's). Not "Finalised" (~6 min later)
+// nor "Ends" (~25 min later).
 const FEED_STATUS_FINISHED = new Set(["Finished"]);
 
-/** "-08:00:00" → -28_800_000. Returns 0 for anything unparseable. */
 function offsetToMs(offset) {
   const m = typeof offset === "string" && offset.match(/^(-)?(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if (!m) return 0;
@@ -125,17 +74,12 @@ function offsetToMs(offset) {
   return m[1] ? -magnitude : magnitude;
 }
 
-/** SessionInfo dates are circuit-local and zone-less: UTC = local - GmtOffset. */
 function feedDateToMs(naive, offsetMs) {
   if (!naive) return null;
   const ms = Date.parse(/[Z+]|-\d\d:\d\d$/.test(naive) ? naive : `${naive}Z`);
   return Number.isFinite(ms) ? ms - offsetMs : null;
 }
 
-/**
- * Newest SessionStatus in a SessionData payload. Snapshots deliver
- * StatusSeries as an array; deltas as an object keyed by index.
- */
 function latestSessionStatus(data) {
   const series = data?.StatusSeries;
   if (!series) return "";
@@ -147,13 +91,6 @@ function latestSessionStatus(data) {
   return "";
 }
 
-/**
- * When the newest "Finished" in a SessionData payload happened
- * (UTC ms), or null. This is the session's *real* end, which is what the post-
- * session grace counts from: a session stretched 40 min by rain ends 40 min
- * after its scheduled EndDate. In Qualifying every segment break is a
- * "Finished" too, so the newest one is the end of Q3.
- */
 function latestFinishedMs(data) {
   const series = data?.StatusSeries;
   if (!series) return null;
@@ -166,41 +103,23 @@ function latestFinishedMs(data) {
   return newest;
 }
 
-/**
- * Tri-state: true / false / null when the feed did not say enough to tell.
- *
- * Order matters. "Finalised"/archived is the only unambiguous end-of-session
- * marker, and the feed keeps serving the last session's SessionInfo for hours
- * after it, so it wins outright. Otherwise the scheduled window decides — a
- * stale "Started" from a session that ended hours ago must not read as live —
- * and inside the window the status is what knows about a session that went
- * green early or is sitting under a red flag.
- */
 function decideFeedLiveness(info, seriesStatus = "", finishedMs = null) {
   if (!info) return { live: null, over: false, reason: "no SessionInfo from the feed" };
 
+  // StartDate/EndDate are circuit-local time with no zone.
   const offsetMs = offsetToMs(info.GmtOffset);
   const startMs = feedDateToMs(info.StartDate, offsetMs);
   const endMs = feedDateToMs(info.EndDate, offsetMs);
   const now = Date.now();
   const name = info.Name || info.Type || "session";
-  // SessionInfo.SessionStatus is session-level; StatusSeries also tracks
-  // segment boundaries, so it is only ever trusted to say "live".
   const status = info.SessionStatus || "";
 
-  // `over` is the only *authoritative* end marker: F1 finalises a session when
-  // it is really done, so it is safe to act on immediately. A session merely
-  // outside its scheduled window is not — a red flag can push a race well past
-  // its planned end, and it is still on air.
+  // Only Finalised/archived is an authoritative end; outside the scheduled window is not.
   const archived = info.ArchiveStatus?.Status === "Complete";
   if (FEED_STATUS_OVER.has(status) || archived) {
     return {
       live: false,
       over: true,
-      // When the session really ended (newest "Finished" in SessionData),
-      // falling back to the scheduled end. The idle supervisor keeps a
-      // just-finished session (final classification, last radios) on screen
-      // for a while counted from here.
       endMs: finishedMs ?? endMs,
       reason: `${name} is over (${archived ? "archived" : `status=${status}`})`,
     };
@@ -211,8 +130,7 @@ function decideFeedLiveness(info, seriesStatus = "", finishedMs = null) {
       ? now >= startMs - FEED_PRE_SESSION_MS && now <= endMs + FEED_POST_SESSION_MS
       : null;
 
-  // A session still running past its slot (rain, red flags) says so itself.
-  // Before the window check, or an overrun would read as "nothing on air".
+  // Checked before the window, or an overrun would read as "nothing on air".
   const liveStatus = FEED_STATUS_LIVE.has(status)
     ? status
     : FEED_STATUS_LIVE.has(seriesStatus)
@@ -232,19 +150,7 @@ function decideFeedLiveness(info, seriesStatus = "", finishedMs = null) {
   return { live: null, over: false, reason: `${name} has no usable window or status` };
 }
 
-
-/**
- * @param {object}   opts
- * @param {object}   opts.state      shared state, mutated in place
- * @param {Function} [opts.broadcast] broadcastSSE(event, data); null = silent
- * @param {number}   [opts.clockOffsetMs] added to every absolute instant the
- *   feed carries. A replay passes (now - recorded time) so the recording
- *   happens "now": the session clock, GPS playback and isLive all compare
- *   those instants against the present.
- * @param {boolean}  [opts.immediatePositions] apply each Position.z frame at
- *   once instead of spreading the batch over its own timestamps (seek).
- * @param {boolean}  [opts.verbose] log first-delivery / progress lines.
- */
+// clockOffsetMs shifts every feed instant; a replay passes (now - recorded time) so it happens "now".
 export function createFeedProcessor({
   state,
   broadcast = null,
@@ -256,7 +162,6 @@ export function createFeedProcessor({
   let broadcastFn = broadcast;
   let stopped = false;
 
-  /** toUtcISO, shifted by clockOffsetMs. */
   const feedIso = (value) => {
     const iso = toUtcISO(value);
     if (!clockOffsetMs || typeof iso !== "string") return iso;
@@ -264,18 +169,7 @@ export function createFeedProcessor({
     return Number.isFinite(ms) ? new Date(ms + clockOffsetMs).toISOString() : iso;
   };
 
-  // ── Message handlers ─────────────────────────────────────────────────────────
-
-  /**
-   * Qualifying segment from a SessionPart value — 1=Q1/SQ1, 2=Q2/SQ2, 3=Q3/SQ3.
-   *
-   * Fed from two topics. TimingData used to carry SessionPart at its top level,
-   * but in 2026 it doesn't (Lusail Qualifying: not in the snapshot nor in any
-   * delta); TopThree does. Without it the header showed only "Qualifying" and
-   * the elimination zone (which needs the part) never turned red.
-   *
-   * Returns true when the state changed.
-   */
+  // Q1/Q2/Q3 from SessionPart. In 2026 TimingData no longer carries it; TopThree does.
   function applySessionPart(rawPart) {
     if (rawPart == null || !currentStateRef?.session) return false;
     const part = parseInt(rawPart, 10);
@@ -283,9 +177,6 @@ export function createFeedProcessor({
     const prevPart = currentStateRef.session.qualifying_part ?? 0;
     if (part === prevPart) return false;
     currentStateRef.session.qualifying_part = part;
-    // SessionPart only arrives in Qualifying/Sprint Qualifying. If the stored
-    // session name is from a prior session (e.g. "Practice 3"), correct it now
-    // so the frontend doesn't show "Practice 3 · Q2".
     const storedType = (currentStateRef.session.session_type ?? "").toLowerCase();
     if (!storedType.includes("qualifying")) {
       const oldName = currentStateRef.session.session_name;
@@ -295,10 +186,8 @@ export function createFeedProcessor({
         `[signalr] SessionPart received but session was "${oldName}" — corrected to Qualifying`,
       );
     }
-    // When advancing to a new qualifying segment, wipe all per-lap timing so
-    // stale Q1/Q2 times don't bleed into the new segment's leaderboard. Not on
-    // the first part we learn of (prevPart 0): connecting mid-segment, TopThree's
-    // snapshot can land after TimingData's and would erase the current times.
+    // Wipe lap times on a new segment, but not on the first part learned: connecting mid-segment,
+    // TopThree's snapshot can land after TimingData's.
     if (prevPart > 0 && part > prevPart && currentStateRef.timing) {
       for (const entry of Object.values(currentStateRef.timing)) {
         entry.best_lap = null;
@@ -316,8 +205,6 @@ export function createFeedProcessor({
         entry.gap_to_leader = null;
         entry.interval = null;
       }
-      // Also clear the CHEQUERED flag — the end-of-segment flag must not
-      // persist into the next segment while waiting for SignalR's GREEN update.
       currentStateRef.track_status = { flag: "GREEN" };
       console.log(
         `[signalr] Qualifying part advanced to Q${part} — timing data and track status cleared`,
@@ -326,13 +213,6 @@ export function createFeedProcessor({
     return true;
   }
 
-  /**
-   * Apply a TimingData message. Deltas carry only the fields that changed, so
-   * every value is merged into the existing entry, never replaced wholesale.
-   *
-   * @param {boolean} isSnapshot  true for the Subscribe snapshot. Snapshots are
-   *   authoritative: an absent InPit there means the car is NOT in the pit lane.
-   */
   function processTimingData(data, isSnapshot = false) {
     if (!currentStateRef || !data?.Lines) return;
 
@@ -354,11 +234,7 @@ export function createFeedProcessor({
         }
       }
 
-      // Gap to leader and interval to the car ahead. The feed uses DIFFERENT
-      // field names per session type (verified live at Las Vegas 2026):
-      //   Practice/Quali: TimeDiffToFastest / TimeDiffToPositionAhead (strings)
-      //   Race/Sprint:    GapToLeader (string) / IntervalToPositionAhead
-      //                   ({ Value, Catching } — deltas may carry only Catching)
+      // Practice/Qualifying send TimeDiffTo*; Race/Sprint send GapToLeader/IntervalToPositionAhead.
       if (driverData.TimeDiffToFastest !== undefined) {
         entry.gap_to_leader = parseTimeDiff(driverData.TimeDiffToFastest);
         changed = true;
@@ -371,25 +247,17 @@ export function createFeedProcessor({
         entry.gap_to_leader = parseTimeDiff(driverData.GapToLeader);
         changed = true;
       }
-      // Only Value carries the gap; an incremental { Catching: true } must not
-      // wipe the interval.
+      // A delta may carry only { Catching }; it must not wipe the interval.
       if (driverData.IntervalToPositionAhead?.Value !== undefined) {
         entry.interval = parseTimeDiff(driverData.IntervalToPositionAhead.Value);
         changed = true;
       }
 
-      // Current lap number. NOTE: `Line` is NOT the pit-stop count — in TimingData
-      // it holds the driver's position in the timing tower (equals `Position`),
-      // so it must not be written to pit_count (that showed "PIT <position>").
+      // `Line` is the timing-tower position, not the pit-stop count.
       if (driverData.NumberOfLaps != null) {
         const laps = parseInt(String(driverData.NumberOfLaps), 10);
         if (!isNaN(laps)) {
-          // The out lap ends when the lap counter moves past the lap the car
-          // left the pits on. Nothing in the feed says "out lap over" (PitOut
-          // goes false ~30 s after the exit, mid-lap), and InPit only clears it on
-          // the next stop — so without this the OUT badge stayed lit through
-          // every flying lap after a stop. A stale flag with no recorded start
-          // (reconnect snapshot) also ends on the next lap.
+          // Nothing in the feed ends the out lap (PitOut clears mid-lap): it ends when the lap counter moves on.
           if (
             entry.is_pit_out_lap &&
             laps > (entry.pit_out_from_lap ?? entry.lap_number ?? 0)
@@ -402,43 +270,31 @@ export function createFeedProcessor({
         }
       }
 
-      // InPit / PitOut. In a delta an absent InPit means "no change"; in the
-      // snapshot it means "not in the pit" — otherwise an InPit:false missed
-      // during a disconnect would leave the car in the pit lane for good.
+      // In a delta an absent InPit means "no change"; in the snapshot it means "not in the pit".
       if (driverData.InPit === true) {
         entry.in_pit = true;
-        entry.is_pit_out_lap = false; // entering pit again cancels any prior pit-out state
+        entry.is_pit_out_lap = false;
         changed = true;
       } else if (driverData.InPit === false || driverData.PitOut === true) {
         entry.in_pit = false;
         if (driverData.PitOut === true) {
-          // Driver just exited the pit — show OUT badge immediately, until the
-          // lap counter moves on (see NumberOfLaps above).
           entry.is_pit_out_lap = true;
           entry.pit_out_from_lap = entry.lap_number ?? 0;
         }
         changed = true;
       } else if (isSnapshot && entry.in_pit) {
-        // Snapshot is authoritative: car not shown as InPit:true → must be on track.
         entry.in_pit = false;
         changed = true;
       }
 
-      // BestLapTime / LastLapTime — authoritative source for qualifying best/last laps.
-      // SignalR resets these between Q1/Q2/Q3, so the snapshot correctly reflects
-      // the current part's state.
       if (driverData.BestLapTime !== undefined) {
         const seconds = parseF1Time(driverData.BestLapTime?.Value);
-        entry.best_lap = seconds; // null when Value is "" (no time set this part)
+        entry.best_lap = seconds;
         changed = true;
       }
       if (driverData.LastLapTime !== undefined) {
         const seconds = parseF1Time(driverData.LastLapTime?.Value);
-        // Reject values >=150s — SignalR sometimes sends elapsed session time
-        // (e.g. "21:56.685" or "9:24.xxx") instead of a real lap time for drivers
-        // who haven't completed a lap in the current qualifying part yet. A real
-        // F1 lap never exceeds ~2:30 (150s), and replay.js uses the same bound to
-        // decide what counts as a timed lap.
+        // Values >= 150 s are elapsed session time, sent before a driver sets a lap in the segment.
         if (seconds != null && seconds < 150) {
           entry.last_lap = seconds;
         } else {
@@ -447,8 +303,6 @@ export function createFeedProcessor({
         changed = true;
       }
 
-      // KnockedOut — driver eliminated from qualifying (Q1/Q2 cutoff).
-      // SignalR sets this to true once the segment ends and the driver didn't advance.
       if (driverData.KnockedOut === true) {
         entry.knocked_out = true;
         changed = true;
@@ -457,11 +311,7 @@ export function createFeedProcessor({
         changed = true;
       }
 
-      // Retired — driver has stopped/retired from the race.
-      // NOTE: `Retired` is the authoritative retirement flag. We do NOT infer
-      // retirement from `ShowPosition:false` — F1 sets ShowPosition:false for
-      // garage-bound cars in the pre-session snapshot, which would mark the whole
-      // grid as retired at session start (dimmed table + cars pulled off the map).
+      // Only `Retired` means retired: ShowPosition:false fires for garage-bound cars before the session.
       if (driverData.Retired === true) {
         entry.retired = true;
         changed = true;
@@ -476,13 +326,12 @@ export function createFeedProcessor({
       for (const [sectorIdxStr, sectorData] of Object.entries(sectors)) {
         if (!sectorData || typeof sectorData !== "object") continue;
 
-        const sIdx = parseInt(sectorIdxStr, 10); // 0, 1, or 2
+        const sIdx = parseInt(sectorIdxStr, 10);
         if (isNaN(sIdx) || sIdx < 0 || sIdx > 2) continue;
 
-        const segKey = `segments_${sIdx + 1}`; // segments_1 / _2 / _3
-        const sectorKey = `sector_${sIdx + 1}`; // sector_1   / _2 / _3
+        const segKey = `segments_${sIdx + 1}`;
+        const sectorKey = `sector_${sIdx + 1}`;
 
-        // Completed sector time (e.g. "25.123") — present when the sector finishes
         if (sectorData.Value !== undefined) {
           const seconds = parseF1Time(sectorData.Value);
           if (seconds != null) {
@@ -491,7 +340,6 @@ export function createFeedProcessor({
           }
         }
 
-        // Individual segment status updates — sparse, only changed segments present
         const segs = sectorData.Segments;
         if (segs && typeof segs === "object") {
           if (!Array.isArray(entry[segKey])) entry[segKey] = [];
@@ -502,7 +350,6 @@ export function createFeedProcessor({
 
             const status = segData?.Status;
             if (status !== undefined) {
-              // Grow the array if needed
               while (entry[segKey].length <= sj) entry[segKey].push(0);
               entry[segKey][sj] = status;
               changed = true;
@@ -526,10 +373,6 @@ export function createFeedProcessor({
     }
   }
 
-  /**
-   * ExtrapolatedClock — session time remaining.
-   * Format: { Utc: "2026-05-22T14:23:45Z", Remaining: "0:18:32", Extrapolating: true }
-   */
   function processExtrapolatedClock(data) {
     if (!currentStateRef || !data) return;
     const remaining = data.Remaining ?? data.remaining;
@@ -541,10 +384,6 @@ export function createFeedProcessor({
     }
   }
 
-  /**
-   * TimingStats — personal best sector times per driver.
-   * Lines[num].BestSectors[0/1/2].Value contains the driver's best time for that sector.
-   */
   function processTimingStats(data) {
     if (!currentStateRef || !data?.Lines) return;
 
@@ -560,9 +399,9 @@ export function createFeedProcessor({
       if (bestSectors && typeof bestSectors === "object") {
         for (const [sectorIdxStr, sectorData] of Object.entries(bestSectors)) {
           if (!sectorData || typeof sectorData !== "object") continue;
-          const sIdx = parseInt(sectorIdxStr, 10); // 0, 1, or 2
+          const sIdx = parseInt(sectorIdxStr, 10);
           if (isNaN(sIdx) || sIdx < 0 || sIdx > 2) continue;
-          const key = `best_sector_${sIdx + 1}`; // best_sector_1/2/3
+          const key = `best_sector_${sIdx + 1}`;
           if (sectorData.Value !== undefined) {
             const seconds = parseF1Time(sectorData.Value);
             if (seconds != null) {
@@ -579,10 +418,6 @@ export function createFeedProcessor({
     }
   }
 
-  /**
-   * LapCount — current and total laps for Race/Sprint sessions.
-   * Format: { CurrentLap: 24, TotalLaps: 68 }
-   */
   function processLapCount(data) {
     if (!currentStateRef || !data) return;
     const current = data.CurrentLap ?? data.currentLap;
@@ -596,13 +431,7 @@ export function createFeedProcessor({
     }
   }
 
-  /**
-   * DriverList — driver info keyed by racing number.
-   * Format: { "1": { Tla, FullName, TeamName, TeamColour, ... }, "_kf": true }
-   * Updates can be sparse (only changed fields present), so merge field-by-field
-   * and never overwrite an existing value with an absent one. TeamColour is a
-   * hex string without "#", same format as OpenF1's team_colour.
-   */
+  // Deltas are sparse: merge field by field, never overwrite a value with an absent one.
   function processDriverList(data) {
     if (!currentStateRef || !data || typeof data !== "object") return;
 
@@ -610,7 +439,7 @@ export function createFeedProcessor({
     let changed = false;
 
     for (const [driverNum, info] of Object.entries(data)) {
-      if (!info || typeof info !== "object") continue; // skips "_kf" flag
+      if (!info || typeof info !== "object") continue;
       const num = String(driverNum);
       const existing = currentStateRef.drivers[num] || {
         driver_number: parseInt(num, 10),
@@ -627,10 +456,8 @@ export function createFeedProcessor({
         full_name: info.FullName ?? existing.full_name,
         team_name: info.TeamName ?? existing.team_name,
         team_colour: info.TeamColour ?? existing.team_colour,
-        // Official headshot on the F1 media CDN: the map falls back to it when
-        // there is no local /drivers/<TLA>.png (rookies, reserve drivers).
-        // PublicIdRight first: HeadshotUrl is missing for some drivers (CAM,
-        // Lusail 2026) and, when present, only resolves to a silhouette for them.
+        // Fallback avatar for drivers without a local image. PublicIdRight first: HeadshotUrl is missing
+        // or a silhouette for some drivers.
         headshot_url:
           headshotFromPublicId(info.PublicIdRight) ??
           info.HeadshotUrl ??
@@ -654,38 +481,20 @@ export function createFeedProcessor({
     if (changed && broadcastFn) broadcastFn("update", currentStateRef);
   }
 
-  /**
-   * SessionInfo — session + meeting metadata, mapped onto the OpenF1Session
-   * shape the frontend consumes.
-   *
-   * Format: { Key, Type, Number, Name, StartDate, EndDate, GmtOffset, Path,
-   *           Meeting: { Key, Name, Location, Country: {Key, Code, Name},
-   *                      Circuit: { Key, ShortName } }, SessionStatus, ... }
-   */
   let f1SessionPath = "";
 
-  // What the feed itself says is on air, kept raw so the liveness check below can
-  // reason about it. `currentState.session` is not enough: it deliberately hides
-  // `date_end` until 30 min after the session, which is exactly the signal needed
-  // here. SessionInfo deltas are partial, so they get merged, not replaced.
   let lastSessionInfo = null;
   let lastSessionStatus = "";
-  // UTC ms of the newest "Finished" (chequered flag) in SessionData — see latestFinishedMs().
   let lastFinishedMs = null;
 
   function processSessionInfo(data) {
     if (data) lastSessionInfo = { ...(lastSessionInfo || {}), ...data };
     if (!currentStateRef || !data) return;
-    // Deltas can be partial: read every field from the merged copy.
     const info = lastSessionInfo;
     const meeting = info.Meeting || {};
     const circuit = meeting.Circuit || {};
     const country = meeting.Country || {};
 
-    // StartDate/EndDate are circuit-local and zone-less ("2026-11-27T20:00:00"
-    // is 20:00 in Lusail = 17:00Z); read raw they'd be taken as the machine's
-    // local time. The offset can come in an earlier partial SessionInfo, hence
-    // the merged copy.
     const offsetMs = offsetToMs(lastSessionInfo?.GmtOffset);
     const toIso = (naive) => {
       const ms = feedDateToMs(naive, offsetMs);
@@ -694,9 +503,7 @@ export function createFeedProcessor({
     const startIso = toIso(lastSessionInfo?.StartDate);
     const endIso = toIso(lastSessionInfo?.EndDate);
     const endDate = endIso ? new Date(endIso) : null;
-    // Only expose date_end once the session is >30 min past it: a premature
-    // EndDate would flip isLive to false mid-session and dump every car to the
-    // pit lane.
+    // date_end is hidden until 30 min after the end: a premature EndDate would flip isLive mid-session.
     const endIsPast =
       endDate && endDate < new Date(Date.now() - 30 * 60 * 1000);
 
@@ -719,8 +526,7 @@ export function createFeedProcessor({
       date_end: endIsPast ? endIso : null,
       location: meeting.Location,
       meeting_name: meeting.Name || meeting.Location,
-      // SessionPart comes from TimingData/TopThree, not from here: a
-      // SessionInfo delta (one per status change) must not wipe it.
+      // SessionPart comes from TimingData/TopThree; a SessionInfo delta must not wipe it.
       qualifying_part:
         previous?.session_key === info.Key ? previous?.qualifying_part : undefined,
     };
@@ -736,10 +542,6 @@ export function createFeedProcessor({
     if (finished !== null && finished > (lastFinishedMs ?? 0)) lastFinishedMs = finished;
   }
 
-  /**
-   * WeatherData — live weather. Maps F1 field names onto the OpenF1 weather shape.
-   * Values arrive as strings ("24.5", "0"), so coerce to numbers.
-   */
   function processWeatherData(data) {
     if (!currentStateRef || !data) return;
     const num = (v) => {
@@ -758,11 +560,6 @@ export function createFeedProcessor({
     if (broadcastFn) broadcastFn("update", currentStateRef);
   }
 
-  /**
-   * TeamRadio — live team radio clip metadata. Builds the full static media URL
-   * from the session Path + clip Path, matching the "full URL" the frontend
-   * expects from OpenF1's recording_url.
-   */
   function processTeamRadio(data) {
     if (!currentStateRef || !data?.Captures) return;
     if (!Array.isArray(currentStateRef.team_radio)) {
@@ -785,18 +582,11 @@ export function createFeedProcessor({
         currentStateRef.team_radio = currentStateRef.team_radio.slice(-30);
       }
       pruneStaleRadios(currentStateRef);
-      // Attaches any cached transcript right away and queues the new clips;
-      // the text lands on a later frame when the model answers.
       enrichRadios(currentStateRef, broadcastFn);
       if (broadcastFn) broadcastFn("update", currentStateRef);
     }
   }
 
-  /**
-   * TimingAppData — real-time tyre compound + stint info. F1 sends
-   * Lines[num].Stints[stintNum] = { Compound, TotalLaps, StartLaps, New }.
-   * Same shape as OpenF1 v1/stints: compound, tyre age (TotalLaps), stint number.
-   */
   let tyreCompoundSeen = false;
   function processTimingAppData(data) {
     if (!currentStateRef || !data?.Lines) return;
@@ -830,9 +620,7 @@ export function createFeedProcessor({
             changed = true;
           }
           if (!isNaN(stintNum)) {
-            // Stint keys are 0-indexed, so the highest stint index equals the
-            // number of completed pit stops (stint 0 = fresh tyres, stint 4 = 4
-            // stops). OpenF1 reports stint_number 1-indexed, so shift by one.
+            // Stint keys are 0-indexed, so the highest index is the number of stops.
             entry.stint_number = stintNum + 1;
             entry.pit_count = stintNum;
             changed = true;
@@ -843,26 +631,8 @@ export function createFeedProcessor({
     if (changed && broadcastFn) broadcastFn("update", currentStateRef);
   }
 
-  /**
-   * PitStopSeries — the stop itself: stationary time (`PitStopTime`, the 2–3 s
-   * the crew takes) plus the whole pit lane transit (`PitLaneTime`). Race/Sprint
-   * only — it never arrived in Practice (Lusail FP3 2026).
-   *
-   * Shape (FastF1 / undercutf1; NOT yet verified against /signalrcore, so the
-   * parsing is defensive): `PitTimes[num]` is a list of stops — an array in the
-   * snapshot, an object keyed by stop index in deltas — each
-   * `{ Timestamp, PitStop: { RacingNumber, PitStopTime, PitLaneTime, Lap } }`.
-   *
-   * Only the newest stop per driver is kept, in `pit_stop`. The client shows it
-   * for a few seconds when it *changes*, so a reconnect snapshot that resends
-   * the same stop must not look like a new one.
-   *
-   * PitLaneTimeCollection is still recorded but not used: it is the lane transit
-   * only (20–30 s, minutes for a garage stay in Practice), not the stop.
-   */
-  // Merged PitStopSeries per driver: num → stop index → { PitStopTime, PitLaneTime, Lap }.
-  // Deltas may carry only the fields that changed (a stop can land without its
-  // time and get it a message later), so stops are merged, never replaced.
+  // Shape taken from FastF1, not yet seen on /signalrcore, hence the defensive parsing. Stops are merged:
+  // a stop can arrive without its time and get it a message later.
   const pitStopSeries = new Map();
 
   function processPitStopSeries(data) {
@@ -925,11 +695,6 @@ export function createFeedProcessor({
     if (changed && broadcastFn) broadcastFn("update", currentStateRef);
   }
 
-  /**
-   * RaceControlMessages — real-time flags/penalties. Maps onto the OpenF1
-   * race_control_messages shape (date, message, flag, category, scope, sector,
-   * driver_number, lap_number).
-   */
   function processRaceControlMessages(data) {
     if (!currentStateRef || !data?.Messages) return;
     if (!Array.isArray(currentStateRef.race_control_messages)) {
@@ -964,15 +729,7 @@ export function createFeedProcessor({
     }
   }
 
-  /**
-   * CarData.z — compressed car telemetry (~4 Hz per car). Payload is a
-   * base64-encoded, raw-deflate-compressed JSON string. Decoded format:
-   *   { Entries: [ { Utc, Cars: { "<num>": { Channels: {
-   *       "0": rpm, "2": speed, "3": gear, "4": throttle, "5": brake, "45": drs
-   *   } } } } ] }
-   * 2026 cars publish no channel "45" (DRS was replaced by Active Aero), so drs
-   * defaults to 0.
-   */
+  // Channels: 0 rpm, 2 speed, 3 gear, 4 throttle, 5 brake, 45 drs (absent on 2026 cars).
   let carDataMsgCount = 0;
   function processCarData(data) {
     if (!currentStateRef) return;
@@ -1022,25 +779,17 @@ export function createFeedProcessor({
     if (changed && broadcastFn) broadcastFn("update", currentStateRef);
   }
 
-  /**
-   * Position.z — compressed car x/y positions (~4 Hz for all cars).
-   * Payload is a base64-encoded, raw-deflate-compressed JSON string.
-   * Decoded format: { Position: [{ Timestamp: "...", Entries: { "1": { X, Y, Z }, ... } }] }
-   * Requires F1 TV Pro entitlement; with Access the server returns completion but 0 messages.
-   */
   let positionMsgCount = 0;
   function processPosition(data) {
     if (!currentStateRef) return;
 
     let payload;
     try {
-      // Data arrives as a base64 string (compressed); objects are also possible in snapshots.
       const raw = typeof data === "string" ? data : JSON.stringify(data);
       const buf = Buffer.from(raw, "base64");
       const inflated = zlib.inflateRawSync(buf);
       payload = JSON.parse(inflated.toString("utf8"));
     } catch {
-      // Not all frames are compressed — some are plain JSON objects (snapshot).
       payload = typeof data === "object" ? data : null;
     }
 
@@ -1054,10 +803,8 @@ export function createFeedProcessor({
       console.log(`[signalr] Position.z: ${positionMsgCount} messages received`);
     }
 
-    // Each message packs ~1s of samples (3-5 frames, ~250ms apart). Applying
-    // them at once collapses to the last frame and cars sprint-and-stall on the
-    // map, so each frame is applied at its own timestamp offset (~4 Hz, <1s of
-    // extra latency).
+    // A message packs ~1 s of samples; applying them at once makes cars sprint and stall on the map,
+    // so each frame is applied at its own timestamp offset.
     const frames = payload.Position.filter((f) => f?.Entries);
     if (!frames.length) return;
     const firstTs = Date.parse(frames[0].Timestamp);
@@ -1090,8 +837,6 @@ export function createFeedProcessor({
     if (!currentStateRef || stopped) return;
     if (!currentStateRef.location) currentStateRef.location = {};
     let changed = false;
-    // The frame's own timestamp travels with the fix so the client can play it
-    // back on the data's clock instead of guessing from arrival time.
     const frameTs = Date.parse(toUtcISO(frame.Timestamp));
     const t = Number.isFinite(frameTs) ? frameTs + clockOffsetMs : Date.now();
     for (const [num, coords] of Object.entries(frame.Entries)) {
@@ -1122,25 +867,18 @@ export function createFeedProcessor({
     else if (topic === "PitStopSeries")   processPitStopSeries(data);
     else if (topic === "DriverRaceInfo")  processDriverRaceInfo(data);
     else if (topic === "TopThree") {
-      // Only SessionPart: the podium lines duplicate TimingData. Ignored in a
-      // Race/Sprint, where a part would mislabel the session as Qualifying.
+      // Ignored in Race/Sprint, where a part would mislabel the session as Qualifying.
       const type = currentStateRef?.session?.session_type ?? "";
       if (!/^(race|sprint)$/i.test(type) &&
           applySessionPart(data?.SessionPart) && broadcastFn)
         broadcastFn("update", currentStateRef);
     }
-    // SessionData stays out of the SSE state (the frontend derives liveness from
-    // session.date_end, which SessionInfo covers), but its status series is what
-    // getFeedLiveness() reads to tell a quiet live session from a dead feed.
     else if (topic === "SessionData")     processSessionData(data);
   }
 
-
-  /** Apply a whole Subscribe snapshot (topic → data), as the live client does. */
   function handleSnapshot(result) {
     if (!result || typeof result !== "object") return;
-    // SessionInfo first: TeamRadio needs its Path, and DriverList/TimingData
-    // read the session type.
+    // SessionInfo first: TeamRadio needs its Path, and DriverList/TimingData read the session type.
     const order = ["SessionInfo", "DriverList"];
     const topics = Object.keys(result)
       .filter((t) => !t.startsWith("_"))
@@ -1160,7 +898,6 @@ export function createFeedProcessor({
   return {
     handle: handleFeedMessage,
     handleSnapshot,
-    /** What this processor's SessionInfo/SessionData say is on air. */
     liveness: () =>
       decideFeedLiveness(lastSessionInfo, lastSessionStatus, lastFinishedMs),
     setBroadcast(fn) {
@@ -1169,7 +906,6 @@ export function createFeedProcessor({
     setImmediatePositions(value) {
       immediatePositions = value;
     },
-    /** Cancel pending GPS frames; nothing applies after this. */
     stop() {
       stopped = true;
       clearPendingPositionFrames();
@@ -1177,7 +913,6 @@ export function createFeedProcessor({
   };
 }
 
-/** Empty containers a fresh session starts from (no-ops when present). */
 export function seedState(state) {
   if (!state.session) state.session = null;
   if (!state.drivers) state.drivers = {};

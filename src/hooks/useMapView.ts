@@ -2,34 +2,15 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-/** How the track map is drawn. Persisted per browser. */
 export interface MapView {
-  /** Isometric projection on, or the plain top-down map. */
   iso: boolean;
-  /** How far the ground is laid away from the viewer, in degrees. */
   tilt: number;
-  /** Extra rotation on top of the circuit's own (mapData.rotation +
-   *  ROTATION_FIX), which already matches what people see on TV. */
   spin: number;
-  /** Slab thickness as a percentage of track width, so widening the ribbon
-   *  cannot silently flatten the relief. */
   depthPct: number;
-  /** How far the cast shadow falls, and how soft it is. */
   shadow: number;
-  /** Outer width of the track ribbon. Everything else scales from it. */
   width: number;
-  /** 0–100: how far the panel behind the map is lifted off near-black, so the
-   *  slab flank and cast shadow have something to darken against. */
   backdrop: number;
-  /** Backdrop painted behind the circuit. "plain" is the flat colour the map
-   *  always had; "sport" is the broadcast-graphics backdrop (slashes, red
-   *  glow, dot grid). Unlike the sliders above it applies to the top-down view
-   *  as well. A stored "carbon" from an earlier build fails the sanitiser and
-   *  falls back to the default. */
   texture: MapTexture;
-  /** Light casing around the asphalt and white numbered pills on the corners,
-   *  the way the official circuit graphics draw them. Off keeps the original
-   *  dark edge and bare numerals. */
   casing: boolean;
 }
 
@@ -49,7 +30,6 @@ export const DEFAULT_MAP_VIEW: MapView = {
   casing: true,
 };
 
-/** Slider bounds, also used to sanitise whatever comes back from storage. */
 export const MAP_VIEW_LIMITS = {
   tilt: [0, 75],
   spin: [-180, 180],
@@ -61,8 +41,7 @@ export const MAP_VIEW_LIMITS = {
 
 const STORAGE_KEY = "f1-dashboard-map-view";
 
-/** Stored views are untrusted (older shape, or hand-edited) and a NaN reaching
- *  the viewBox blanks the map, so every field is checked rather than spread. */
+// Stored views are untrusted and a NaN in the viewBox blanks the map: check every field.
 function sanitise(raw: unknown): Partial<MapView> {
   if (!raw || typeof raw !== "object") return {};
   const stored = raw as Record<string, unknown>;
@@ -86,7 +65,6 @@ function sanitise(raw: unknown): Partial<MapView> {
 }
 
 export function useMapView() {
-  // Default on the first render so server and client agree.
   const [view, setView] = useState<MapView>(DEFAULT_MAP_VIEW);
 
   useEffect(() => {
@@ -95,7 +73,6 @@ export function useMapView() {
       if (!raw) return;
       setView((current) => ({ ...current, ...sanitise(JSON.parse(raw)) }));
     } catch {
-      // Private mode, blocked site data, or unparseable.
     }
   }, []);
 
@@ -105,7 +82,6 @@ export function useMapView() {
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {
-        // The view still works for this session.
       }
       return next;
     });
@@ -116,7 +92,6 @@ export function useMapView() {
     try {
       window.localStorage.removeItem(STORAGE_KEY);
     } catch {
-      // Ignored, as above.
     }
   }, []);
 

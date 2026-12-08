@@ -5,7 +5,6 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import SupportModal from "./SupportModal";
 import ContactModal from "./ContactModal";
 
-/** LinkedIn "in" mark, so the author credit reads as a profile link. */
 function LinkedInGlyph() {
   return (
     <svg

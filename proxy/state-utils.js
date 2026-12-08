@@ -1,6 +1,3 @@
-// Shared state helpers for signalr-client.js and replay.js.
-
-/** Ensure a timing entry exists for a driver. Returns the entry. */
 export function ensureTimingEntry(state, driverNum) {
   if (!state.timing) state.timing = {};
   if (!state.timing[driverNum]) {
@@ -35,7 +32,6 @@ export function ensureTimingEntry(state, driverNum) {
   return state.timing[driverNum];
 }
 
-/** Completed non-pit-out laps only. True when it set a personal best. */
 export function updateBestLap(entry, lapDuration, isPitOutLap) {
   if (!lapDuration || isPitOutLap) return false;
   if (!entry.best_lap || lapDuration < entry.best_lap) {
@@ -45,10 +41,8 @@ export function updateBestLap(entry, lapDuration, isPitOutLap) {
   return false;
 }
 
-/** Race control flag string to track_status, or null if it maps to neither. */
 export function flagToTrackStatus(flag) {
   const f = (flag || "").toUpperCase();
-  // CLEAR means a localised yellow was lifted — back to green.
   if (f === "GREEN" || f === "CLEAR") return "GREEN";
   if (f === "YELLOW" || f === "DOUBLE YELLOW") return "YELLOW";
   if (f === "RED") return "RED";
@@ -56,7 +50,6 @@ export function flagToTrackStatus(flag) {
   return null;
 }
 
-/** "SC", "VSC" or null, from a race control message. */
 export function detectSafetyCar(message) {
   if (!message) return null;
   if (message.includes("VIRTUAL SAFETY CAR")) {
@@ -70,13 +63,8 @@ export function detectSafetyCar(message) {
   return null;
 }
 
-/**
- * Queue a GPS fix for the next SSE flush. `state.location[num]` keeps only the
- * newest fix, which would drop ~45% of the stream between flushes and leave
- * the map interpolating across holes. server.js drains these after every
- * flush; the cap bounds them when nothing drains.
- */
-const LOCATION_QUEUE_MAX = 12; // ~3 s at 3.7 Hz
+// state.location keeps only the newest fix; queue them so the map doesn't interpolate across holes.
+const LOCATION_QUEUE_MAX = 12;
 
 export function queueLocationFix(state, num, x, y, t) {
   if (!state.location_fixes) state.location_fixes = {};
@@ -91,11 +79,7 @@ export function queueLocationFix(state, num, x, y, t) {
   }
 }
 
-/**
- * Merge an OpenF1 minisector array (replay) into state rather than replacing
- * it. OpenF1 sends `null` for the first minisector of sector 1 in most lap
- * rows; a hole means "no news", not "not driven".
- */
+// OpenF1 sends null for the first minisector of S1: a hole means no news, not "not driven".
 export function mergeSegments(existing, incoming) {
   if (!Array.isArray(incoming) || incoming.length === 0) return existing;
   const merged = Array.isArray(existing) ? existing.slice() : [];
@@ -111,11 +95,7 @@ export function mergeSegments(existing, incoming) {
   return merged;
 }
 
-/**
- * Drop team radio clips from an earlier session (`currentState.team_radio`
- * survives a session rolling over). 10 minutes of slack before `date_start`
- * for installation-lap and grid chatter.
- */
+// team_radio survives a session change; 10 min of slack keeps installation-lap chatter.
 export function pruneStaleRadios(state) {
   const start = state?.session?.date_start;
   if (!start || !Array.isArray(state.team_radio)) return false;
@@ -125,18 +105,12 @@ export function pruneStaleRadios(state) {
   const before = state.team_radio.length;
   state.team_radio = state.team_radio.filter((radio) => {
     const ts = new Date(radio?.date).getTime();
-    // A clip with an unreadable date is kept: better a stray row than a
-    // silently emptied list if a source ever changes its date format.
     return !Number.isFinite(ts) || ts >= cutoff;
   });
   return state.team_radio.length !== before;
 }
 
-/**
- * Normalise a SignalR timestamp to a real UTC instant. The feed sends some
- * stamps bare ("2026-11-08T17:27:34"), which JS reads as LOCAL time. No-op
- * when the stamp already carries "Z" or an explicit offset.
- */
+// The feed sends UTC timestamps without a zone suffix, which JS would read as local time.
 export function toUtcISO(value) {
   if (typeof value !== "string" || value === "") return value;
   if (/(?:Z|[+-]\d{2}:?\d{2})$/.test(value)) return value;

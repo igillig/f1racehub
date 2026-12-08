@@ -15,17 +15,11 @@ interface Props {
   reset: () => void;
 }
 
-/**
- * The gear on the track map. Closed it is a single small button in the corner;
- * open it drops the view controls over the map.
- */
 export default function MapViewSettings({ view, update, reset }: Props) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  // Click anywhere else, or press Escape, and the panel goes away. Without
-  // this it sits on top of the map while someone is trying to watch it.
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -43,11 +37,6 @@ export default function MapViewSettings({ view, update, reset }: Props) {
   }, [open]);
 
   return (
-    // Top left, ahead of the weather gauges — WeatherOverlay starts at left-14
-    // to leave this corner free.
-    // Opposite corner to the weather gauges, and the wrapper keeps their 58px
-    // height so the button lines up with that row rather than hanging from the
-    // top edge on its own.
     <div
       ref={rootRef}
       className="absolute top-2 right-2 z-20 flex h-[58px] items-center"
@@ -205,16 +194,11 @@ function Slider({
 }) {
   const [min, max] = MAP_VIEW_LIMITS[field];
 
-  // A range input fires faster than the browser paints, and every change
-  // reprojects the track polyline and re-renders the whole map — measured at
-  // ~12ms a step, about a frame's worth. So the thumb and the readout follow
-  // the pointer immediately off local state, and the map is told at most once
-  // per frame. Same throttle the timing/map divider uses.
+  // A range input fires faster than paint and every change reprojects the map: update it at most once per frame.
   const [local, setLocal] = useState(value);
   const frame = useRef(0);
   const pending = useRef<number | null>(null);
 
-  // Keep in step when the value changes from somewhere else, e.g. Reset.
   useEffect(() => {
     if (!frame.current) setLocal(value);
   }, [value]);

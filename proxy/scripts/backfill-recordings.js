@@ -1,7 +1,3 @@
-// Add a synthetic starting snapshot to recordings made before the snapshot was
-// kept. The proxy does this on startup too; this is for running it by hand.
-//
-//   node scripts/backfill-recordings.js          (from proxy/, uses DB_PATH)
 import "dotenv/config";
 import { backfillRecordingSnapshots } from "../recordings.js";
 import { listRecordings, flushSignalREvents } from "../session-store.js";

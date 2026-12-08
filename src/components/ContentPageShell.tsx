@@ -2,17 +2,11 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 interface Props {
-  /** Where the back arrow goes. */
   backHref: string;
   backLabel: string;
   children: React.ReactNode;
 }
 
-/**
- * Chrome shared by the server-rendered content pages (/calendario, /gp/*):
- * the same carbon-stripe background and sticky header as the dashboard pages,
- * without any client-side state.
- */
 export default function ContentPageShell({
   backHref,
   backLabel,

@@ -40,11 +40,8 @@ const SECTOR_TEXT: Record<SectorStatus, string> = {
   none:   "text-zinc-400",
 };
 
-/** Session label row plus the column header row, both sticky at the card top. */
 const HEADER_BLOCK_H = 52;
 
-/** Hidden under 390px, where the gap column needs the room; the expanded panel
- * carries the best lap on those phones instead. */
 const BEST_LAP_COL = "hidden min-[390px]:block w-[56px] flex-shrink-0 text-right pr-1.5";
 
 const TIRE_IMAGES: Record<string, string> = {
@@ -55,7 +52,6 @@ const TIRE_IMAGES: Record<string, string> = {
   wet:          "/images/tires/wet.svg",
 };
 
-// One sector group: label + dots + time stacked
 function SectorGroup({
   label,
   segments,
@@ -101,7 +97,6 @@ function DriverRowMobile({
   isPinned: boolean;
   hasFastestLap: boolean;
   gapPrimary: GapPrimary;
-  /** True for the copy docked to an edge, so it does not claim to be the row. */
   docked?: boolean;
   placesShown?: boolean;
   onToggle: () => void;
@@ -121,7 +116,6 @@ function DriverRowMobile({
 
   const bestLapColor = hasFastestLap ? SECTOR_TEXT.purple : "text-zinc-500";
 
-  // Interval = gap to the car ahead, gap = gap to P1. Same as desktop.
   const gapText =
     gapPrimary === "interval"
       ? driver.interval || "–"
@@ -151,17 +145,14 @@ function DriverRowMobile({
       data-pinned-row={isPinned && !docked ? "true" : undefined}
       style={isPinned ? { borderLeftColor: teamColor } : undefined}
     >
-      {/* Collapsed row */}
       <button
         className="w-full flex items-center gap-0 px-2 py-1.5 text-left active:bg-zinc-800/30 transition-colors"
         onClick={onToggle}
       >
-        {/* Position */}
         <span className="w-5 text-center text-xs font-bold text-zinc-400 tabular-nums flex-shrink-0">
           {driver.position}
         </span>
 
-        {/* Driver badge */}
         <div className="w-12 flex-shrink-0 flex justify-center mx-1">
           <div
             className="px-1.5 py-0.5 rounded text-xs font-black text-white w-full text-center"
@@ -174,7 +165,6 @@ function DriverRowMobile({
           </div>
         </div>
 
-        {/* Tire + age */}
         <div className="relative w-11 flex-shrink-0 mx-1">
           <div
             className={cn(
@@ -197,7 +187,6 @@ function DriverRowMobile({
           )}
         </div>
 
-        {/* Pit status */}
         <span className="w-8 flex-shrink-0 flex justify-center">
           <span
             className={cn(
@@ -224,7 +213,6 @@ function DriverRowMobile({
           </span>
         </span>
 
-        {/* Gap */}
         <span className="flex-1 text-xs text-zinc-300 font-mono tabular-nums text-right pr-2 truncate">
           {gapText}
         </span>
@@ -237,13 +225,11 @@ function DriverRowMobile({
           {driver.lastLap || "–:–-.–––"}
         </span>
 
-        {/* Chevron */}
         <span className={cn("w-4 flex-shrink-0 text-center text-zinc-600 text-[10px] transition-transform duration-200", isExpanded && "rotate-180")}>
           ▾
         </span>
       </button>
 
-      {/* Expanded panel */}
       <AnimatePresence initial={false}>
         {isExpanded && (
           <motion.div
@@ -254,7 +240,6 @@ function DriverRowMobile({
             className="overflow-hidden"
           >
             <div className="px-3 pb-2.5 pt-1.5 flex flex-col gap-2 bg-zinc-900/50 border-t border-zinc-800/60">
-              {/* Sectors: dots + time stacked, side by side, separated by dividers */}
               <div className="flex items-start gap-2">
                 {hasSegments ? (
                   <>
@@ -289,7 +274,6 @@ function DriverRowMobile({
                   </>
                 )}
 
-                {/* Right side: last lap + PIT count + pin */}
                 <div className="ml-auto flex flex-col items-end gap-1">
                   <div className="flex items-start gap-3">
                     <div className="flex flex-col items-end min-[390px]:hidden">
@@ -356,15 +340,11 @@ export default function MobileTimingBoard({
   const eliminationCutoff = (() => {
     if (!qualifyingPart || qualifyingPart === 3) return null;
     const active = drivers.filter((d) => !d.knockedOut).length;
-    // Q3 always has exactly 10 cars left (2026 grid). If the driver count is
-    // already <=10 we're in Q3 regardless of qualifyingPart (which can go stale
-    // when the SessionPart=3 update is missed), so there is never a red zone.
+    // Q3 always has 10 cars: with <= 10 left there is no red zone, even if qualifyingPart went stale.
     if (active <= 10) return null;
     return active - 6 + 1;
   })();
 
-  // Purple on the session's fastest lap, as on the broadcast. Decided in
-  // useF1DataSSE so desktop and mobile agree (knocked-out drivers excluded).
   const hasFastestLap = (d: Driver) => d.bestLapOverallFastest === true;
 
   const toggleExpand = (num: string) => {
@@ -375,9 +355,7 @@ export default function MobileTimingBoard({
     onDriverPin?.(pinnedDriverNumber === num ? null : num);
   };
 
-  // The pinned driver keeps its real position; a copy docks to whichever edge
-  // it went out of view past, as on desktop. Reordering it to the top made a
-  // pinned P20 show up above the leader.
+  // The pinned driver keeps its real position; a copy docks to the edge it scrolled past.
   const sortedDrivers = drivers;
 
   const pinnedDriver = pinnedDriverNumber
@@ -401,7 +379,6 @@ export default function MobileTimingBoard({
       const row = card.querySelector<HTMLElement>('[data-pinned-row="true"]');
       if (!row) return;
       const rect = row.getBoundingClientRect();
-      // Clamped to the viewport: expanded, the card is taller than the screen.
       const top = Math.max(r.top + HEADER_BLOCK_H, 0);
       const bottom = Math.min(r.bottom, window.innerHeight);
       if (rect.bottom < top) setPinnedPos("above");
@@ -417,8 +394,7 @@ export default function MobileTimingBoard({
       });
     };
 
-    // Capture: scroll does not bubble, and the scroller is the list when
-    // collapsed and the page column when expanded.
+    // Capture: scroll doesn't bubble, and the scroller changes between collapsed and expanded.
     window.addEventListener("scroll", schedule, true);
     window.addEventListener("resize", schedule, { passive: true });
     const observer = cardRef.current ? new ResizeObserver(schedule) : null;
@@ -457,7 +433,6 @@ export default function MobileTimingBoard({
         expanded ? "h-auto" : "h-full"
       } flex flex-col bg-zinc-900/30 border border-zinc-800 rounded-lg overflow-hidden`}
     >
-      {/* Session label + expand toggle */}
       <div className="flex items-center px-2 py-1 border-b border-zinc-800 bg-zinc-950/80 shrink-0 gap-2">
         <span
           className="text-[10px] tracking-widest uppercase text-zinc-500 flex-1"
@@ -477,7 +452,6 @@ export default function MobileTimingBoard({
         )}
       </div>
 
-      {/* Column headers */}
       <div className="flex items-center gap-0 px-2 py-1 border-b border-zinc-800/80 bg-zinc-950/60 shrink-0">
         <span className="w-5 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase">#</span>
         <span className="w-12 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase mx-1">
@@ -518,7 +492,6 @@ export default function MobileTimingBoard({
         <span className="w-4 flex-shrink-0" />
       </div>
 
-      {/* Driver list */}
       <div className={expanded ? "" : "flex-1 overflow-y-auto"}>
         {sortedDrivers.length === 0 ? (
           <div className="flex items-center justify-center h-full text-zinc-600 text-xs">
@@ -542,9 +515,6 @@ export default function MobileTimingBoard({
         )}
       </div>
 
-      {/* The pinned row, docked to whichever edge it went out of view past.
-          Fixed to the viewport and matched to the card's width, so it lands on
-          the visible edge whether the list or the page column is scrolling. */}
       {pinnedDriver && dockedStyle() && (
         <div
           style={dockedStyle() as CSSProperties}

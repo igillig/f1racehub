@@ -6,7 +6,6 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      // The proxy/SSE endpoints are not content — keep them out of the index.
       disallow: ["/api/"],
     },
     sitemap: `${siteUrl}/sitemap.xml`,

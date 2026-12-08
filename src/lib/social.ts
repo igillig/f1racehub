@@ -1,14 +1,7 @@
 import type { Metadata } from "next";
 import { siteConfig } from "./site";
 
-/**
- * Both blocks together, because Next replaces `openGraph` wholesale (a page
- * declaring it loses the inherited image) and `twitter` is a separate field
- * that would otherwise keep the home page's title.
- *
- * The card is a static asset, not a generated `opengraph-image` route, so its
- * URL carries no build hash and a page can reference it explicitly.
- */
+// Both blocks: Next replaces openGraph wholesale and twitter would keep the home page's title.
 const CARD = {
   url: "/og/card.png",
   width: 1200,

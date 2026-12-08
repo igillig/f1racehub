@@ -26,11 +26,6 @@ interface Params {
   params: { slug: string };
 }
 
-/**
- * Prerender the current season; later years render on demand. Best-effort: a
- * failed read here used to abort the whole build, so with no params every GP
- * page is served on demand and cached by ISR instead.
- */
 export async function generateStaticParams() {
   try {
     const year = await currentSeasonYear();
@@ -68,10 +63,6 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   };
 }
 
-/**
- * One SportsEvent per session, so Google can surface "when is the race"
- * directly. The race is the top-level event; the rest are sub-events.
- */
 function meetingJsonLd(meeting: MeetingDetail) {
   const place = {
     "@type": "Place",

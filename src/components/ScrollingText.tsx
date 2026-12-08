@@ -7,7 +7,7 @@ interface ScrollingTextProps {
   text: string;
   className?: string;
   pauseSeconds?: number;
-  speed?: number; // pixels per second
+  speed?: number;
   onComplete?: () => void;
 }
 
@@ -36,8 +36,6 @@ export default function ScrollingText({
 
   const scrollDuration = overflow > 0 ? Math.max(overflow / speed, 1.5) : 0;
 
-  // When onComplete is set: play once (pause → scroll → end pause) then call it.
-  // If text fits without scrolling, just wait pauseSeconds * 2.
   useEffect(() => {
     if (!onComplete) return;
     const duration = overflow > 0

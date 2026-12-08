@@ -35,13 +35,7 @@ export const metadata: Metadata = {
       "max-video-preview": -1,
     },
   },
-  // logo.png is the white-on-transparent mark used inside the app, which on a
-  // white background renders as a lone red "F1" floating on nothing — that is
-  // what Google was showing beside the result. These come from logo_bg.png,
-  // which carries its own dark background, so the stopwatch and the flag
-  // survive at 16px. Stable paths rather than the app/icon file convention:
-  // Google caches favicons and recrawls them rarely, so the URL should not
-  // change with every build.
+  // Icons from logo_bg.png (with its own dark background) at stable paths: Google caches favicons and rarely recrawls.
   icons: {
     icon: [
       { url: "/icons/icon-48.png", sizes: "48x48", type: "image/png" },
@@ -60,8 +54,6 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-// One @graph so Google can tie the app, the site and the brand together
-// instead of seeing three unrelated entities.
 const jsonLd = {
   "@context": "https://schema.org",
   "@graph": [

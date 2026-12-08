@@ -18,11 +18,9 @@ interface TopBarProps {
   latestRaceControlMessage?: { category?: string; message: string };
   onBannerComplete?: () => void;
   onMenuOpen?: () => void;
-  /** How far behind live the dashboard is running, in seconds. */
   delaySeconds: number;
   onDelayChange: (seconds: number) => void;
   delaySyncing: boolean;
-  /** Viewers on the dashboard, from the stream's status. */
   viewers: number;
 }
 
@@ -38,19 +36,15 @@ export default function TopBar({
   viewers,
 }: TopBarProps) {
   const statusInfo = TRACK_STATUS[trackStatus.status] || TRACK_STATUS[1];
-  // trackStatus.message is authoritative for the text but the numeric code can lag —
-  // use the message to override the color when they disagree
+  // The message is authoritative; the numeric code can lag behind it.
   const effectiveColor = statusInfo.color;
   const isRace = session.type === "Race" || session.type === "Sprint";
   const { t } = useLanguage();
 
-  // Traducir el mensaje del track status
   const getTrackStatusText = () => {
     if (trackStatus.message) {
-      // Traducir mensajes comunes de la API
       const messageUpper = trackStatus.message.toUpperCase().trim();
 
-      // Verificar coincidencias exactas primero
       if (messageUpper === "CHEQUERED") {
         return t("status.chequered");
       }
@@ -58,7 +52,6 @@ export default function TopBar({
         return t("status.allClear");
       }
 
-      // Luego verificar contenidos
       if (messageUpper.includes("GREEN")) {
         return t("status.green");
       }
@@ -80,10 +73,8 @@ export default function TopBar({
       if (messageUpper.includes("VSC ENDING")) {
         return t("status.vscEnding");
       }
-      // Si no hay traducción, devolver el mensaje original
       return trackStatus.message;
     }
-    // Traducir los estados estándar basados en el código
     const statusKey = `status.${statusInfo.key}`;
     return t(statusKey);
   };
@@ -91,9 +82,7 @@ export default function TopBar({
   return (
     <header className="w-full border-b border-zinc-800 bg-zinc-950">
       <div className="flex items-center justify-between px-2 sm:px-4 py-2 sm:py-3 gap-2 sm:gap-4">
-        {/* Left side — yields width so the delay pill is not pushed off a phone */}
         <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-          {/* Hamburger */}
           <button
             onClick={onMenuOpen}
             className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors flex-shrink-0"
@@ -102,7 +91,6 @@ export default function TopBar({
             <Menu size={20} />
           </button>
 
-          {/* Logo */}
           <a href="/" className="flex items-center gap-2 flex-shrink-0">
             <img
               src="/images/logo.png"
@@ -125,10 +113,8 @@ export default function TopBar({
             </div>
           </a>
 
-          {/* Vertical divider — mobile only, between logo and flag */}
           <div className="sm:hidden w-px h-7 bg-zinc-700 flex-shrink-0" />
 
-          {/* Session info with country flag */}
           <div className="flex items-center gap-2 sm:gap-3 text-sm min-w-0">
             <img
               src={`https://flagcdn.com/w80/${getCountryCode(session.country)}.png`}
@@ -193,7 +179,6 @@ export default function TopBar({
           </div>
         </div>
 
-        {/* Center - Race Control Banner (desktop only) */}
         {latestRaceControlMessage &&
           (() => {
             const bannerText = latestRaceControlMessage.category
@@ -225,9 +210,7 @@ export default function TopBar({
             );
           })()}
 
-        {/* Right side - Time/Laps + Track Status */}
         <div className="flex items-center gap-2 sm:gap-4 flex-shrink-0">
-          {/* Session time and laps — hidden on mobile (shown below city name instead) */}
           <div className="hidden sm:flex items-center gap-2 sm:gap-3">
             {!isRace && session.remainingTime && (
               <div className="font-mono text-4xl font-bold tabular-nums text-white">
@@ -245,7 +228,6 @@ export default function TopBar({
             )}
           </div>
 
-          {/* Track Status */}
           {(trackStatus.message || "").toUpperCase() === "CHEQUERED" ? (
             <div
               className="relative flex items-center justify-center sm:!w-[190px] sm:!h-[50px]"
@@ -274,7 +256,6 @@ export default function TopBar({
               style={{ width: 104, height: 28 }}
               title={statusInfo.name}
             >
-              {/* Flag SVG as background, shown complete */}
               <div
                 className="absolute inset-0"
                 style={{
@@ -289,7 +270,6 @@ export default function TopBar({
                   WebkitMaskPosition: "center",
                 }}
               />
-              {/* Text on top with shadow for contrast */}
               <span
                 className="relative z-10 text-[9px] sm:text-base font-bold uppercase tracking-wide text-white whitespace-nowrap"
                 style={{ textShadow: "0 1px 4px rgba(0,0,0,0.9), 0 0 8px rgba(0,0,0,0.7)" }}
@@ -299,15 +279,12 @@ export default function TopBar({
             </div>
           )}
 
-          {/* Broadcast delay — always visible, so a delay set once and
-              forgotten cannot be mistaken for the data running late */}
           <BroadcastDelayControl
             seconds={delaySeconds}
             onChange={onDelayChange}
             syncing={delaySyncing}
           />
 
-          {/* Viewers count — desktop only */}
           {viewers > 0 && (
             <div
               className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-zinc-800/50 border border-zinc-700"

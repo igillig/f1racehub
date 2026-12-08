@@ -8,15 +8,8 @@ import {
 import { siteUrl } from "@/lib/site";
 import { socialMeta } from "@/lib/social";
 
-// Standings only change once a race is scored, so an hour of staleness is
-// fine — and it means crawlers always get a fully populated table.
 export const revalidate = STANDINGS_REVALIDATE;
 
-/**
- * Title and description carry the season year, which is why they're built here
- * rather than in a static `metadata` export — otherwise they'd need editing
- * every January.
- */
 export async function generateMetadata(): Promise<Metadata> {
   const data = await fetchChampionship();
   const year = data?.year ?? new Date().getFullYear();
@@ -42,11 +35,7 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-/** ItemList of the driver standings, so Google can read the table as data. */
 function standingsJsonLd(data: ChampionshipSnapshot) {
-  // OpenF1 occasionally has no driver record for a number in the current
-  // meeting (the UI falls back to "#22"). Skip those rather than publish a
-  // placeholder name as structured data.
   const named = data.drivers.filter((d) => d.lastName && d.teamName);
 
   return {

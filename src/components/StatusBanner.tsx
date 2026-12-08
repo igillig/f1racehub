@@ -27,7 +27,6 @@ export default function StatusBanner({ banner }: { banner: BannerConfig | null }
         >
           <span className={`w-2 h-2 rounded-full ${banner.dot} animate-pulse shrink-0`} />
 
-          {/* Mobile: single scrolling line */}
           <div className="sm:hidden flex-1 min-w-0">
             <ScrollingText
               text={banner.desc ? `${banner.label} — ${banner.desc}` : banner.label}
@@ -37,7 +36,6 @@ export default function StatusBanner({ banner }: { banner: BannerConfig | null }
             />
           </div>
 
-          {/* Desktop: label + desc side by side */}
           <span className="hidden sm:inline font-semibold">{banner.label}</span>
           {banner.desc && (
             <span className="hidden sm:inline opacity-70">{banner.desc}</span>

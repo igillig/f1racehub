@@ -1,8 +1,5 @@
-// Centralized site metadata for SEO.
-// The public URL comes from NEXT_PUBLIC_SITE_URL so it can change per deploy.
 const rawUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://f1racehub.com";
 
-// Normalize: no trailing slash, must include protocol.
 export const siteUrl = rawUrl.replace(/\/+$/, "");
 
 export const siteConfig = {

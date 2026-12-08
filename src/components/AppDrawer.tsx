@@ -55,7 +55,6 @@ export default function AppDrawer({ open, onClose }: AppDrawerProps) {
           className="flex-shrink-0 overflow-hidden border-r border-zinc-800 bg-zinc-950"
         >
           <div className="flex flex-col h-full" style={{ width: DRAWER_WIDTH }}>
-            {/* Nav items */}
             <nav className="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto">
               {navItems.map((item) => {
                 const isDisabled = "soon" in item && item.soon;
@@ -96,7 +95,6 @@ export default function AppDrawer({ open, onClose }: AppDrawerProps) {
                 );
               })}
 
-              {/* Contact — opens the modal instead of navigating */}
               <ContactModal
                 renderTrigger={(openModal) => (
                   <button
@@ -110,9 +108,7 @@ export default function AppDrawer({ open, onClose }: AppDrawerProps) {
               />
             </nav>
 
-            {/* Footer */}
             <div className="border-t border-zinc-800">
-              {/* Language switcher */}
               <div className="px-4 py-3 flex items-center gap-2 border-b border-zinc-800/60">
                 <span className="text-xs text-zinc-500 whitespace-nowrap mr-1">{t("drawer.language")}</span>
                 {LANGUAGES.map((lang) => (
@@ -135,7 +131,6 @@ export default function AppDrawer({ open, onClose }: AppDrawerProps) {
                 ))}
               </div>
 
-              {/* Version + close */}
               <div className="px-4 py-3 flex items-center justify-between">
                 <p className="text-xs text-zinc-600 whitespace-nowrap">F1 RaceHub · Beta</p>
                 <button

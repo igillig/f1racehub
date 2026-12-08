@@ -1,29 +1,5 @@
-/**
- * Formula 1 account sign-in: the token the live timing feed asks for, without
- * copying it out of a browser every few days.
- *
- * The identity provider (PingOne, id.formula1.com) runs the username/password
- * step as a DaVinci flow. With PingOne's redirectless `response_mode=pi.flow`
- * every step is a JSON call (same flow FastF1 uses):
- *
- *   1. GET  account.formula1.com/scripts/main.min.js → client id + policy id
- *   2. GET  id.formula1.com/as/authorize            → the sign-in form + where to submit it
- *   3. POST <that url>                              → username + password → authorization code
- *   4. POST id.formula1.com/as/token                → access token (PKCE)
- *
- * The access token carries the F1 TV `subscriptionToken` claim, which is what
- * livetiming wants as Bearer (and what unlocks Position.z / CarData.z with a
- * Pro subscription). No refresh token is issued: when it is about to expire,
- * sign in again. Anything other than a plain success (wrong password, an extra
- * verification step, a bot check) aborts with the IdP's message — never
- * worked around.
- *
- * Credentials: F1_USERNAME (or F1_USER) + F1_PASSWORD. Without them the
- * manual F1_LIVETIMING_TOKEN is used as before.
- *
- * Log tag: [f1-auth]
- */
-
+// F1 account sign-in via PingOne's redirectless pi.flow + PKCE (the flow FastF1 uses).
+// Any extra step (verification, bot check) aborts with the IdP's message; it is never worked around.
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -39,11 +15,9 @@ const TIMEOUT_MS = 30_000;
 const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
 
-// Sign in again when the token has less than this left. Live sessions last
-// hours and the feed is asked on every (re)connect, so renew well ahead.
+// Renew well ahead: a live session lasts hours and every reconnect needs the token.
 const RENEW_MARGIN_MS = 12 * 60 * 60_000;
-// After a failed sign-in, don't try again for this long: hammering the IdP
-// with a wrong password is how accounts get locked.
+// Long backoff after a failed sign-in, so retries can't get the account locked.
 const FAILURE_BACKOFF_MS = 30 * 60_000;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,7 +26,7 @@ const TOKEN_FILE = path.join(
   "f1-token.json",
 );
 
-let cached = null; // { accessToken, subscriptionToken, expiresAt, obtainedAt }
+let cached = null;
 let lastError = null;
 let lastFailureAt = 0;
 let inFlight = null;
@@ -63,7 +37,6 @@ function credentials() {
   return username && password ? { username, password } : null;
 }
 
-/** Claims of a JWT, unverified (the API verifies the signature). */
 function claimsOf(jwt) {
   try {
     return JSON.parse(Buffer.from(String(jwt).split(".")[1], "base64url").toString("utf8"));
@@ -91,8 +64,6 @@ function isFresh(token, margin = RENEW_MARGIN_MS) {
   return token && token.expiresAt - margin > Date.now();
 }
 
-// ── Cookie jar ───────────────────────────────────────────────────────────────
-// The IdP ties the steps together through cookies.
 function createJar() {
   const cookies = new Map();
   return {
@@ -133,13 +104,11 @@ async function json(res, step) {
   }
 }
 
-// ── The flow ─────────────────────────────────────────────────────────────────
 async function fetchClientConfig(jar) {
   const res = await request(jar, CONFIG_SCRIPT_URL);
   if (!res.ok) throw new Error(`client config: HTTP ${res.status}`);
   const script = await res.text();
-  // The client id and policy are app settings F1 may change; read them from
-  // the public frontend instead of hard-coding them. The object is flat.
+  // Client id and policy are read from F1's public frontend: they may change.
   const obj = script.match(/\bdavinci:\{([^}]*)\}/)?.[1];
   const field = (name) => obj?.match(new RegExp(`\\b${name}:"([^"]+)"`))?.[1];
   const clientId = field("clientId");
@@ -177,7 +146,6 @@ async function signIn({ username, password }) {
   if (!submitUrl || !interactionId || !form.id || !form.eventName) {
     throw new Error("authorize: unexpected sign-in form");
   }
-  // Never send the password anywhere but the identity provider.
   if (!submitUrl.startsWith(`${IDP_ORIGIN}/`)) {
     throw new Error(`authorize: unexpected sign-in url ${new URL(submitUrl).origin}`);
   }
@@ -197,8 +165,6 @@ async function signIn({ username, password }) {
   });
   const result = await json(submitRes, "sign-in");
   if (result?.status !== "COMPLETED") {
-    // Wrong credentials, an extra verification step, a bot check: the IdP's
-    // own message, for a human to act on.
     throw new Error(`sign-in not completed: ${result?.message || result?.status || `HTTP ${submitRes.status}`}`);
   }
   const auth = result.authorizeResponse ?? {};
@@ -222,7 +188,6 @@ async function signIn({ username, password }) {
   return fromAccessToken(tokens.access_token);
 }
 
-// ── Storage ──────────────────────────────────────────────────────────────────
 function readStored() {
   try {
     const data = JSON.parse(fs.readFileSync(TOKEN_FILE, "utf8"));
@@ -249,26 +214,14 @@ function store(token) {
   }
 }
 
-// ── Public API ───────────────────────────────────────────────────────────────
-
 export function canSignIn() {
   return credentials() !== null;
 }
 
-/** True when a token can be had at all: credentials or a manual token. */
 export function hasF1Credentials() {
   return canSignIn() || !!process.env.F1_LIVETIMING_TOKEN;
 }
 
-/**
- * The token for the feed, signing in when there is none or it is close to
- * expiring. Returns `{ token, subscriptionToken, source }` or null.
- *
- * `token` goes in the `authToken` query; `subscriptionToken` as Bearer.
- * From a sign-in both are the subscription token (see asFeedToken).
- * With a manual F1_LIVETIMING_TOKEN that is the browser's login-session JWT,
- * which carries the subscription token as a claim — same shape.
- */
 export async function getFeedToken({ forceRenew = false } = {}) {
   const creds = credentials();
   if (creds) {
@@ -278,7 +231,6 @@ export async function getFeedToken({ forceRenew = false } = {}) {
     }
     const token = await renew(creds);
     if (token) return asFeedToken(token, "sign-in");
-    // Sign-in failing: an older token still inside its expiry beats nothing.
     if (isFresh(cached, 60_000)) return asFeedToken(cached, "sign-in (stale)");
   }
   const manual = process.env.F1_LIVETIMING_TOKEN;
@@ -289,10 +241,7 @@ export async function getFeedToken({ forceRenew = false } = {}) {
   return null;
 }
 
-// The subscription token in both places: the access token that carries it
-// expires after an hour, the subscription token after ~4 days, and the feed
-// accepts the latter alone (verified: negotiate 200 with it as authToken and
-// Bearer).
+// The feed accepts the subscription token alone (as authToken and as Bearer), and it outlives the access token.
 function asFeedToken(t, source) {
   return { token: t.subscriptionToken, subscriptionToken: t.subscriptionToken, source };
 }
@@ -313,8 +262,6 @@ async function renew(creds) {
       return token;
     } catch (err) {
       lastFailureAt = Date.now();
-      // "fetch failed" alone says nothing: the cause (EAI_AGAIN, ECONNRESET,
-      // a timeout) is what tells DNS from the network from F1.
       lastError = err.cause?.code ? `${err.message} (${err.cause.code})` : err.message;
       console.error(
         `${TAG} Sign-in failed: ${lastError} — next attempt in ${FAILURE_BACKOFF_MS / 60000} min`,
@@ -327,18 +274,15 @@ async function renew(creds) {
   return inFlight;
 }
 
-/** The feed rejected the token (401): drop it so the next call signs in. */
 export function invalidateFeedToken() {
   if (!cached) return;
   cached = null;
   try {
     fs.unlinkSync(TOKEN_FILE);
   } catch {
-    /* not stored */
   }
 }
 
-/** For /health — never the token itself. */
 export function f1AuthStatus() {
   return {
     method: canSignIn() ? "sign-in" : process.env.F1_LIVETIMING_TOKEN ? "manual-token" : "none",

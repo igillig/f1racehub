@@ -1,4 +1,3 @@
-// Team colors mapping (F1 2024/2025 official colors)
 export const TEAM_COLORS: Record<string, string> = {
   "Red Bull Racing": "#3671C6",
   Ferrari: "#E80020",
@@ -12,7 +11,6 @@ export const TEAM_COLORS: Record<string, string> = {
   "Haas F1 Team": "#B6BABD",
 };
 
-// Team logo mapping (team name -> image file in /images/teams/)
 export const TEAM_LOGOS: Record<string, string> = {
   "Red Bull Racing": "/images/teams/redbull.png",
   Ferrari: "/images/teams/ferrari.png",
@@ -26,8 +24,6 @@ export const TEAM_LOGOS: Record<string, string> = {
   "Haas F1 Team": "/images/teams/haas.png",
 };
 
-// 2026 team name (as returned by OpenF1) → logo file. Teams without a matching
-// asset fall back to a colour chip.
 export const TEAM_LOGOS_2026: Record<string, string> = {
   Mercedes: "/images/teams/mercedes.png",
   Ferrari: "/images/teams/ferrari.png",
@@ -63,7 +59,6 @@ export const TRACK_STATUS: Record<
   8: { name: "VSC Ending", color: "#FFA500", key: "vscEnding" },
 };
 
-// Circuit ShortName → Country name fallback (when API omits Meeting.Country)
 export const CIRCUIT_TO_COUNTRY: Record<string, string> = {
   Montreal: "Canada",
   Silverstone: "Great Britain",
@@ -91,7 +86,6 @@ export const CIRCUIT_TO_COUNTRY: Record<string, string> = {
   Miami: "United States",
 };
 
-// Country name to ISO 3166-1 alpha-2 code (for flagcdn.com images)
 export const COUNTRY_CODES: Record<string, string> = {
   Australia: "au",
   Austria: "at",
@@ -125,29 +119,27 @@ export const COUNTRY_CODES: Record<string, string> = {
   Miami: "us",
 };
 
-// Driver acronym → ISO 3166-1 alpha-2 code (for flagcdn.com nationality flags).
-// Covers the 2026 grid; missing entries simply render without a flag.
 export const DRIVER_NATIONALITY: Record<string, string> = {
-  NOR: "gb", // Lando Norris
-  VER: "nl", // Max Verstappen
-  BOR: "br", // Gabriel Bortoleto
-  HAD: "fr", // Isack Hadjar
-  GAS: "fr", // Pierre Gasly
-  PER: "mx", // Sergio Pérez
-  ANT: "it", // Kimi Antonelli
-  ALO: "es", // Fernando Alonso
-  LEC: "mc", // Charles Leclerc
-  STR: "ca", // Lance Stroll
-  ALB: "th", // Alexander Albon
-  HUL: "de", // Nico Hülkenberg
-  LAW: "nz", // Liam Lawson
-  OCO: "fr", // Esteban Ocon
-  LIN: "gb", // Arvid Lindblad
-  COL: "ar", // Franco Colapinto
-  HAM: "gb", // Lewis Hamilton
-  SAI: "es", // Carlos Sainz
-  RUS: "gb", // George Russell
-  BOT: "fi", // Valtteri Bottas
-  PIA: "au", // Oscar Piastri
-  BEA: "gb", // Oliver Bearman
+  NOR: "gb",
+  VER: "nl",
+  BOR: "br",
+  HAD: "fr",
+  GAS: "fr",
+  PER: "mx",
+  ANT: "it",
+  ALO: "es",
+  LEC: "mc",
+  STR: "ca",
+  ALB: "th",
+  HUL: "de",
+  LAW: "nz",
+  OCO: "fr",
+  LIN: "gb",
+  COL: "ar",
+  HAM: "gb",
+  SAI: "es",
+  RUS: "gb",
+  BOT: "fi",
+  PIA: "au",
+  BEA: "gb",
 };

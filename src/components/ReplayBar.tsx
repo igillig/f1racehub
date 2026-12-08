@@ -43,7 +43,6 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
         if (!isDragging) setDragValue(data.currentOffsetMs);
       }
     } catch {
-      // proxy down — ignore
     }
   }, [isDragging, seeking]);
 
@@ -56,8 +55,7 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
     };
   }, [proxyMode, fetchStatus]);
 
-  // Only render in dev + replay mode. The seek endpoint is also blocked
-  // server-side in production so no single user can move the clock for everyone.
+  // Dev only: the seek endpoint is also blocked in production, since it moves the clock for everyone.
   if (process.env.NODE_ENV !== "development" || proxyMode !== "replay") {
     return null;
   }
@@ -73,7 +71,6 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ targetMs }),
       });
-      // Brief pause before polling again so the proxy has time to rebuild state
       setTimeout(() => {
         setSeeking(false);
         fetchStatus();
@@ -87,19 +84,16 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
 
   return (
     <div className="flex items-center gap-3 border-t border-zinc-700/60 bg-zinc-950/95 px-4 py-2 text-xs font-mono shrink-0">
-      {/* Label */}
       <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-amber-400">
         DEV REPLAY
       </span>
 
-      {/* Session name */}
       {sessionName && (
         <span className="max-w-[180px] shrink-0 truncate text-zinc-400">
           {sessionName}
         </span>
       )}
 
-      {/* Scrubber area */}
       <div className="flex flex-1 items-center gap-2">
         <span className="w-14 shrink-0 text-right tabular-nums text-zinc-300">
           {formatTime(current)}
@@ -131,7 +125,6 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
         </span>
       </div>
 
-      {/* Status */}
       {seeking && (
         <span className="shrink-0 animate-pulse text-amber-400">seeking…</span>
       )}

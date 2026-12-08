@@ -1,11 +1,5 @@
-/**
- * Shared OpenF1 REST helpers — anonymous (free tier) fetch with 429 backoff.
- * Used by replay.js (streaming fallback) and session-downloader.js (archive).
- */
-
 export const API_BASE = "https://api.openf1.org/v1";
 
-// Request spacing to stay within OpenF1's free rate limit (30 req/min)
 export const REQUEST_DELAY_MS = 1800;
 
 export function requestDelayMs() {
@@ -16,10 +10,7 @@ export function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-// Fetch with error handling and 429/5xx retry backoff.
-// 404 returns [] — normal for time windows with no data (NOT an error).
-// On unrecoverable failure returns `errorValue`: callers that must tell
-// "no data" apart from "request failed" (the downloader) pass null.
+// 404 means an empty window, not an error. Callers that must tell "no data" from "failed" pass errorValue=null.
 export async function fetchJSON(
   url,
   retries = 4,

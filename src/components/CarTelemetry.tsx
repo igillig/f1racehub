@@ -15,7 +15,6 @@ export default function CarTelemetry({ driver, data }: Props) {
 
   return (
     <div className="h-20 flex items-stretch bg-zinc-950 border-t border-zinc-800 px-3 gap-3">
-      {/* Driver badge */}
       <div
         style={{ borderLeftColor: teamColor }}
         className="border-l-[3px] pl-2 flex flex-col justify-center w-14 shrink-0"
@@ -30,7 +29,6 @@ export default function CarTelemetry({ driver, data }: Props) {
 
       <div className="w-px bg-zinc-800 my-3" />
 
-      {/* Gear */}
       <div className="flex flex-col items-center justify-center w-10 shrink-0">
         <span
           className="text-3xl font-bold tabular-nums leading-none"
@@ -45,7 +43,6 @@ export default function CarTelemetry({ driver, data }: Props) {
 
       <div className="w-px bg-zinc-800 my-3" />
 
-      {/* Speed */}
       <div className="flex flex-col items-center justify-center w-16 shrink-0">
         <span className="text-3xl font-bold text-white tabular-nums leading-none">
           {data.speed}
@@ -57,7 +54,6 @@ export default function CarTelemetry({ driver, data }: Props) {
 
       <div className="w-px bg-zinc-800 my-3" />
 
-      {/* Throttle + Brake */}
       <div className="flex-1 flex flex-col justify-center gap-2 min-w-0">
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-semibold text-green-500 w-3 shrink-0">
@@ -97,7 +93,6 @@ export default function CarTelemetry({ driver, data }: Props) {
 
       <div className="w-px bg-zinc-800 my-3" />
 
-      {/* RPM */}
       <div className="w-32 flex flex-col justify-center gap-1.5 shrink-0">
         <div className="flex items-center justify-between">
           <span className="text-[9px] text-zinc-600 uppercase tracking-wide">
@@ -125,7 +120,6 @@ export default function CarTelemetry({ driver, data }: Props) {
 
       <div className="w-px bg-zinc-800 my-3" />
 
-      {/* DRS */}
       <div className="flex flex-col items-center justify-center w-14 shrink-0">
         <div
           className={`text-[10px] font-bold tracking-widest px-2 py-1 rounded transition-all duration-200 ${

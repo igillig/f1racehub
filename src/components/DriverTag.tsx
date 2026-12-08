@@ -11,10 +11,6 @@ interface DriverTagProps {
   showLogo?: boolean;
 }
 
-/**
- * Driver tag component - displays driver code with team color background
- * Similar style to the timing board but without position number
- */
 export default function DriverTag({
   code,
   teamColor,
@@ -23,7 +19,6 @@ export default function DriverTag({
   size = "md",
   showLogo = true,
 }: DriverTagProps) {
-  // Use provided teamColor, or lookup from team name, or fallback to gray
   const color = teamColor || (team ? TEAM_COLORS[team] : null) || "#888";
   const logoSrc = team ? TEAM_LOGOS[team] : null;
 

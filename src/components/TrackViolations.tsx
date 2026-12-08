@@ -10,7 +10,6 @@ interface TrackViolationsProps {
   sessionName?: string;
 }
 
-// Extract driver number from message like "CAR 10 (GAS)" or "CAR 22 (TSU)"
 function extractCarNumber(message: string): string | null {
   const match = message.match(/CAR (\d+)/);
   return match ? match[1] : null;
@@ -23,12 +22,10 @@ export default function TrackViolations({
 }: TrackViolationsProps) {
   const { t } = useLanguage();
 
-  // In qualifying, track limits result in deleted times; in race, they're violations
   const isQualifying = sessionName
     ? /qualifying|sprint.?quali/i.test(sessionName)
     : false;
 
-  // Count track limit violations per driver
   const violations: Record<string, number> = {};
 
   messages.forEach((msg) => {
@@ -36,7 +33,6 @@ export default function TrackViolations({
       msg.category === "TrackLimits" ||
       msg.message.includes("TRACK LIMITS")
     ) {
-      // First try to use driverNumber directly, then try to extract from message
       const carNum = msg.driverNumber || extractCarNumber(msg.message);
       if (carNum) {
         violations[carNum] = (violations[carNum] || 0) + 1;
@@ -44,7 +40,6 @@ export default function TrackViolations({
     }
   });
 
-  // Get drivers with violations sorted by count
   const driversWithViolations = Object.entries(violations)
     .sort(([, a], [, b]) => b - a)
     .map(([carNum, count]) => {

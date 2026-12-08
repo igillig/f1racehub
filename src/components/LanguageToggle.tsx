@@ -16,7 +16,6 @@ export default function LanguageToggle() {
   const currentLang =
     languages.find((l) => l.code === language) || languages[0];
 
-  // Close dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (

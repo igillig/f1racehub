@@ -7,7 +7,6 @@ import { useLanguage } from "@/contexts/LanguageContext";
 type Status = "idle" | "sending" | "sent" | "error";
 
 interface ContactModalProps {
-  // Custom trigger (e.g. a drawer nav item). Defaults to a footer text link.
   renderTrigger?: (open: () => void) => ReactNode;
 }
 
@@ -18,7 +17,7 @@ export default function ContactModal({ renderTrigger }: ContactModalProps) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
-  const [website, setWebsite] = useState(""); // honeypot
+  const [website, setWebsite] = useState("");
   const { t } = useLanguage();
 
   const close = () => {
@@ -146,7 +145,6 @@ export default function ContactModal({ renderTrigger }: ContactModalProps) {
                   onChange={(e) => setMessage(e.target.value)}
                   className={`${inputClass} resize-none`}
                 />
-                {/* Honeypot: hidden from humans, bots fill it */}
                 <input
                   type="text"
                   name="website"

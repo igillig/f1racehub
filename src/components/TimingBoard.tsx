@@ -17,7 +17,6 @@ import {
 } from "@/lib/timingDensity";
 
 interface TimingBoardProps {
-  /** How much the table has given up to the map. See @/lib/timingDensity. */
   density?: Density;
   showPlaces?: boolean;
   placesShown?: boolean;
@@ -32,7 +31,7 @@ interface TimingBoardProps {
 
 type PinnedPos = "visible" | "above" | "below";
 
-const HEADER_HEIGHT = 36; // timing board header row height in px
+const HEADER_HEIGHT = 36;
 
 export default function TimingBoard({
   drivers,
@@ -53,15 +52,11 @@ export default function TimingBoard({
   const s2Count = firstDriver?.sector2SegmentCount || 6;
   const s3Count = firstDriver?.sector3SegmentCount || 6;
 
-  // Elimination cutoff: 6 cars eliminated per round (2026 grid has 22 cars).
-  // Q1: 22 active → cutoff 17. Q2: 16 active → cutoff 11. Q3: no cutoff.
-  // Uses actual non-knocked-out driver count so it's always correct.
+  // 6 cars out per segment: the cutoff comes from the count of drivers still running.
   const eliminationCutoff = (() => {
     if (!qualifyingPart || qualifyingPart === 3) return null;
     const activeDrivers = drivers.filter((d) => !d.knockedOut).length;
-    // Q3 always has exactly 10 cars left (2026 grid). If the driver count is
-    // already <=10 we're in Q3 regardless of qualifyingPart (which can go stale
-    // when the SessionPart=3 update is missed), so there is never a red zone.
+    // Q3 always has 10 cars: with <= 10 left there is no red zone, even if qualifyingPart went stale.
     if (activeDrivers <= 10) return null;
     return activeDrivers - 6 + 1;
   })();
@@ -72,8 +67,6 @@ export default function TimingBoard({
 
   const [pinnedPos, setPinnedPos] = useState<PinnedPos>("visible");
 
-  // Which figure leads, with the race-aware default. Shared with the mobile
-  // board. The other value still shows underneath; the header toggles them.
   const { gapPrimary, toggle: toggleGapPrimary } = useGapPrimary(sessionName);
   const [cardBounds, setCardBounds] = useState<{
     top: number;
@@ -82,14 +75,11 @@ export default function TimingBoard({
     width: number;
   } | null>(null);
 
-  // Scoped to this card: the mobile board marks its pinned row the same way and
-  // is only hidden with CSS, so a document-wide lookup measured that one at
-  // zero height and docked every pin to the top.
+  // Scoped to this card: the mobile board's pinned row is only hidden with CSS and measures zero height.
   const getPinnedEl = () =>
     cardRef.current?.querySelector<HTMLElement>('[data-pinned-row="true"]') ??
     null;
 
-  // Update pinned row position + card bounds using event-driven observers
   useEffect(() => {
     if (!pinnedDriverNumber) {
       setPinnedPos("visible");
@@ -123,7 +113,6 @@ export default function TimingBoard({
       }
     };
 
-    // Throttle updates to one per animation frame to avoid forced-layout thrashing
     const scheduleUpdate = () => {
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
@@ -132,19 +121,16 @@ export default function TimingBoard({
       });
     };
 
-    // Scroll/resize — listen on the internal list scroller and window resize
     const listEl = listRef.current;
     if (listEl) listEl.addEventListener("scroll", scheduleUpdate, { passive: true });
     window.addEventListener("resize", scheduleUpdate, { passive: true });
 
-    // ResizeObserver fires when the list reorders or data changes cause layout shifts
     let ro: ResizeObserver | null = null;
     if (cardRef.current) {
       ro = new ResizeObserver(scheduleUpdate);
       ro.observe(cardRef.current);
     }
 
-    // Initial measurement
     update();
 
     return () => {
@@ -155,7 +141,6 @@ export default function TimingBoard({
     };
   }, [pinnedDriverNumber]);
 
-  // Scroll newly-pinned driver into view
   useEffect(() => {
     const newPinned = pinnedDriverNumber ?? null;
     if (newPinned && newPinned !== prevPinnedRef.current) {
@@ -170,7 +155,6 @@ export default function TimingBoard({
     ? drivers.find((d) => d.driverNumber === pinnedDriverNumber)
     : null;
 
-  // Build fixed style for the sticky row
   const getStickyStyle = (): CSSProperties | null => {
     if (pinnedPos === "visible" || !pinnedDriver || !cardBounds) return null;
     const base: CSSProperties = {
@@ -182,7 +166,6 @@ export default function TimingBoard({
     if (pinnedPos === "above") {
       return { ...base, top: Math.max(0, cardBounds.top + HEADER_HEIGHT) };
     }
-    // below
     const cardVisibleBottom = Math.min(window.innerHeight, cardBounds.bottom);
     return {
       ...base,
@@ -204,21 +187,12 @@ export default function TimingBoard({
     <>
       <div ref={cardRef} className="h-full flex flex-col">
         <Card className="overflow-hidden flex-1 flex flex-col">
-          {/* Header.
-              `overflow-y-hidden` makes this a scroll container so that
-              `scrollbar-gutter` applies to it too: the header and the list below
-              then reserve the same gutter and resolve the same `1fr` sector
-              columns to the same widths. Without it the list's scrollbar makes
-              the rows a few px narrower than the header and the S1/S2/S3 labels
-              drift off their minisectors. */}
+          {/* overflow-y-hidden makes the header a scroll container, so it reserves the same scrollbar gutter as the list. */}
           <div
             className="grid gap-3 px-3 py-2 bg-muted/30 text-xs text-muted-foreground uppercase tracking-wider font-medium border-b border-border overflow-y-hidden [scrollbar-gutter:stable]"
             style={{
               transition: "grid-template-columns 300ms ease",
               gridTemplateColumns: gridCols,
-              // Mirrors the 3px accent border every row carries, so both boxes
-              // are the same width and the `1fr` sector columns land on the
-              // same pixels.
               borderLeft: "3px solid transparent",
             }}
           >
@@ -292,7 +266,6 @@ export default function TimingBoard({
         </Card>
       </div>
 
-      {/* Sticky frozen row — shown when pinned driver scrolls off-screen */}
       {stickyStyle && pinnedDriver && (
         <div
           style={{

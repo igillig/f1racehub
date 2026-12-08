@@ -1,15 +1,3 @@
-/**
- * SQLite-backed session archive.
- *
- * Stores complete OpenF1 sessions locally so replay can run without hitting
- * the OpenF1 API (no rate limits, works offline). One row per OpenF1 record,
- * keyed by (session_key, topic) with a numeric timestamp for window queries.
- *
- * Completeness is tracked PER TOPIC (session_topics): a session recorded from
- * a live feed may lack topics (e.g. location, which OpenF1 doesn't deliver
- * live) — those get backfilled later by the downloader's verify pass.
- */
-
 import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
@@ -27,9 +15,9 @@ export function getDB() {
   db = new Database(DB_PATH);
   db.pragma("journal_mode = WAL");
   db.pragma("busy_timeout = 5000");
-  // Flush WAL to main file every 5 min so a plain .db copy is always safe.
+  // Flush the WAL every 5 min so a plain .db copy is always safe.
   setInterval(() => {
-    try { db.pragma("wal_checkpoint(PASSIVE)"); } catch { /* ignore */ }
+    try { db.pragma("wal_checkpoint(PASSIVE)"); } catch { }
   }, 5 * 60 * 1000).unref();
   db.exec(`
     CREATE TABLE IF NOT EXISTS sessions (
@@ -101,7 +89,6 @@ export function getDB() {
       created_at TEXT
     );
   `);
-  // Added after the table shipped: an existing archive needs the columns.
   const radioCols = db
     .prepare(`PRAGMA table_info(radio_transcripts)`)
     .all()
@@ -157,8 +144,6 @@ export function isComplete(sessionKey) {
   return row?.complete === 1;
 }
 
-// Replace all rows for one topic atomically. dateField is the row property
-// holding the event timestamp (null for static topics like stints/drivers).
 export function replaceTopic(sessionKey, topic, rows, dateField) {
   const database = getDB();
   const del = database.prepare(
@@ -197,7 +182,6 @@ export function getTopicRows(sessionKey, topic) {
     .map((r) => JSON.parse(r.payload));
 }
 
-// Rows with start <= ts < end (Date objects or epoch ms)
 export function getTopicWindow(sessionKey, topic, start, end) {
   const s = start instanceof Date ? start.getTime() : start;
   const e = end instanceof Date ? end.getTime() : end;
@@ -211,7 +195,6 @@ export function getTopicWindow(sessionKey, topic, start, end) {
     .map((r) => JSON.parse(r.payload));
 }
 
-// Time coverage of a topic: {min, max, count} in epoch ms (min/max null if empty)
 export function getTopicTimeBounds(sessionKey, topic) {
   return getDB()
     .prepare(
@@ -222,14 +205,12 @@ export function getTopicTimeBounds(sessionKey, topic) {
     .get(sessionKey, topic);
 }
 
-// Topic status rows for a session: [{topic, row_count, attempts, updated_at}]
 export function getTopicStatus(sessionKey) {
   return getDB()
     .prepare(`SELECT * FROM session_topics WHERE session_key = ?`)
     .all(sessionKey);
 }
 
-/** Drops a session's OpenF1 archive. Its live recording has its own retention. */
 export function deleteSession(sessionKey) {
   const database = getDB();
   database.transaction(() => {
@@ -247,7 +228,6 @@ export function deleteSession(sessionKey) {
   })();
 }
 
-// Newest first
 export function listSessions() {
   return getDB()
     .prepare(`SELECT * FROM sessions ORDER BY date_start DESC`)
@@ -255,14 +235,11 @@ export function listSessions() {
     .map((r) => ({ ...r, payload: JSON.parse(r.payload) }));
 }
 
-// Keep the `keep` newest complete sessions; drop older complete ones and any
-// stale incomplete leftovers (aborted downloads from a previous run).
 export function pruneSessions(keep = 3) {
   const sessions = listSessions();
   const complete = sessions.filter((s) => s.complete === 1);
   const toDelete = [
     ...complete.slice(keep),
-    // incomplete rows older than the newest complete one are zombies
     ...sessions.filter(
       (s) =>
         s.complete !== 1 &&
@@ -280,23 +257,16 @@ export function pruneSessions(keep = 3) {
   return toDelete.length;
 }
 
-// Newest complete session meta, or null
 export function newestCompleteSession() {
   const sessions = listSessions();
   return sessions.find((s) => s.complete === 1) || null;
 }
 
-// ── Live feed recordings ──────────────────────────────────────────────────────
-// Every SignalR message, as received, in session_events under "signalr:<Topic>",
-// plus the whole Subscribe snapshot under "signalr:__snapshot" on every
-// connect. Replaying = apply a snapshot, then the deltas after it, in order.
-
 const RECORDING_PREFIX = "signalr:";
 const SNAPSHOT_TOPIC = `${RECORDING_PREFIX}__snapshot`;
 const FLUSH_INTERVAL_MS = 2000;
 
-// Written in batches: one transaction every couple of seconds instead of a
-// synchronous INSERT per message on the thread that feeds every viewer.
+// Batched into one transaction every couple of seconds, off the path that feeds every viewer.
 let pendingEvents = [];
 let flushTimer = null;
 
@@ -318,7 +288,6 @@ export function queueSignalREvent(sessionKey, topic, ts, payload) {
   }
 }
 
-/** Write everything queued. Called by the timer, on stop and on shutdown. */
 export function flushSignalREvents() {
   if (flushTimer) {
     clearTimeout(flushTimer);
@@ -345,7 +314,6 @@ export function flushSignalREvents() {
   return batch.length;
 }
 
-/** `meta` = sessionInfoMeta() of the feed's SessionInfo (recordings.js). */
 export function upsertRecording(sessionKey, meta) {
   stmt(
     `INSERT INTO recordings (session_key, name, type, meeting, location, date_start, date_end, updated_at)
@@ -391,12 +359,6 @@ export function getRecording(sessionKey) {
   return stmt(`SELECT * FROM recordings WHERE session_key = ?`).get(sessionKey) ?? null;
 }
 
-/**
- * Drop what was recorded more than `graceMs` after each session was finalised
- * (heartbeats and reconnect snapshots of a session the feed kept serving).
- * The live client no longer records those; this cleans up recordings made
- * before it stopped. Returns the number of rows deleted.
- */
 export function trimRecordingTails(graceMs) {
   const database = getDB();
   let deleted = 0;
@@ -424,16 +386,10 @@ export function trimRecordingTails(graceMs) {
   return deleted;
 }
 
-/** Newest first. */
 export function listRecordings() {
   return stmt(`SELECT * FROM recordings ORDER BY date_start DESC`).all();
 }
 
-/**
- * Recordings a replay could start from, newest first: they have a snapshot,
- * actually went green, and are over (finalised, or silent for 30 min).
- * signalr-replay.js still checks each one has a playable window.
- */
 export function usableRecordings(now = Date.now()) {
   return listRecordings().filter((rec) => {
     if (!rec.has_snapshot) return false;
@@ -443,7 +399,6 @@ export function usableRecordings(now = Date.now()) {
   });
 }
 
-/** Recorded rows with fromTs < ts <= toTs, in arrival order. */
 export function getRecordingWindow(sessionKey, fromTs, toTs) {
   return stmt(
     `SELECT topic, ts, payload FROM session_events
@@ -458,7 +413,6 @@ export function getRecordingWindow(sessionKey, fromTs, toTs) {
     }));
 }
 
-/** The newest snapshot recorded at or before `ts`, or null. */
 export function getRecordingSnapshot(sessionKey, ts = Number.MAX_SAFE_INTEGER) {
   const row = stmt(
     `SELECT ts, payload FROM session_events
@@ -468,7 +422,6 @@ export function getRecordingSnapshot(sessionKey, ts = Number.MAX_SAFE_INTEGER) {
   return row ? { ts: row.ts, data: JSON.parse(row.payload) } : null;
 }
 
-/** The oldest snapshot recorded at or after `ts`, or null. */
 export function getFirstRecordingSnapshotAfter(sessionKey, ts) {
   const row = stmt(
     `SELECT ts, payload FROM session_events
@@ -478,7 +431,6 @@ export function getFirstRecordingSnapshotAfter(sessionKey, ts) {
   return row ? { ts: row.ts, data: JSON.parse(row.payload) } : null;
 }
 
-/** When SessionData first reported `status` (e.g. "Started"), or null. */
 export function firstStatusTs(sessionKey, status) {
   const row = stmt(
     `SELECT ts FROM session_events
@@ -488,7 +440,6 @@ export function firstStatusTs(sessionKey, status) {
   return row?.ts ?? null;
 }
 
-/** Session keys with recorded rows but no snapshot (recorded before it was kept). */
 export function recordingsWithoutSnapshot() {
   return stmt(
     `SELECT session_key, MIN(ts) AS first_ts, MAX(ts) AS last_ts
@@ -498,7 +449,6 @@ export function recordingsWithoutSnapshot() {
   ).all();
 }
 
-/** Every recorded payload of one topic for a session, oldest first. */
 export function getRecordedTopic(sessionKey, topic) {
   return stmt(
     `SELECT ts, payload FROM session_events
@@ -514,7 +464,6 @@ export function insertRecordedRow(sessionKey, topic, ts, data) {
   ).run(sessionKey, `${RECORDING_PREFIX}${topic}`, ts, JSON.stringify(data));
 }
 
-/** Keep the `keep` newest recordings (a full race weekend by default). */
 export function pruneRecordings(keep = 6) {
   const doomed = listRecordings().slice(keep);
   const database = getDB();
@@ -531,12 +480,6 @@ export function pruneRecordings(keep = 6) {
   }
   return doomed.length;
 }
-
-// ── Team radio transcripts ────────────────────────────────────────────────────
-// One row per clip URL. `status`: ok (text available), empty (no speech in the
-// clip), failed (transcription gave up — `attempts` stops the retry loop).
-// `text` is the verbatim transcript in whatever language was spoken; text_en /
-// text_es are the two renderings the UI picks from by viewer language.
 
 export function getRadioTranscript(url) {
   return (
@@ -612,13 +555,6 @@ export function countRadioTranscripts() {
   );
 }
 
-// ── OpenF1 REST fallback cache ────────────────────────────────────────────────
-// The landing's sessions query carries a date filter (`date_start>=<yesterday>`)
-// so its key rolls over every midnight. Exact-key hits are preferred, but for
-// endpoints the client re-filters by date anyway (sessions, meetings) the newest
-// stored body of the same endpoint is a valid fallback: it is a superset shifted
-// by a day, and the client drops anything already finished.
-
 const OPENF1_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 export function readOpenF1Cache(key) {
@@ -628,7 +564,6 @@ export function readOpenF1Cache(key) {
   return row || null;
 }
 
-/** Newest stored body for an endpoint, whatever its query string was. */
 export function readOpenF1CacheNewestForPath(pathname) {
   const row = getDB()
     .prepare(
@@ -648,7 +583,6 @@ export function writeOpenF1Cache(key, pathname, body) {
     .run(key, pathname, body, Date.now());
 }
 
-/** Drops rows older than two weeks so the daily sessions key can't pile up. */
 export function pruneOpenF1Cache() {
   const cutoff = Date.now() - OPENF1_CACHE_MAX_AGE_MS;
   return getDB()

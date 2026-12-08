@@ -1,7 +1,3 @@
-// Sign in to the F1 account with F1_USERNAME/F1_PASSWORD and report what came
-// back — never the token itself. Stores it where the proxy will pick it up.
-//
-//   node scripts/f1-login.js        (from proxy/)
 import "dotenv/config";
 import { canSignIn, getFeedToken, f1AuthStatus } from "../f1-auth.js";
 

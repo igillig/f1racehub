@@ -10,13 +10,7 @@ export interface AlertData {
   time: string;
   icon: string | null;
   color: string;
-  /**
-   * Recording URL. Only team radio alerts carry one, and only those get a play
-   * button — the strip is the newest thing that happened, so being able to hear
-   * it without opening the radio tab is the whole point.
-   */
   audio?: string;
-  /** Team colour, for the playback progress bar. */
   accent?: string;
 }
 
@@ -54,7 +48,6 @@ function LoadingIcon() {
   );
 }
 
-/** How long a new alert stays highlighted. */
 const FRESH_MS = 6000;
 
 export default function AlertStrip({ alert }: { alert: AlertData }) {
@@ -73,14 +66,8 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
     setProgress(0);
   }, []);
 
-  // A new alert replaces what the strip is showing, so whatever was playing is
-  // no longer the thing on screen. Also covers unmount.
   useEffect(() => stop, [alert.audio, stop]);
 
-  // The strip sits still most of the time, so a new message landing in it is
-  // easy to miss. Light it up in the event's own colour for a few seconds
-  // whenever the content actually changes — not on mount, where the "newest"
-  // message is usually something that happened a while ago.
   const alertKey = `${alert.time}|${alert.text}`;
   const seenRef = useRef(alertKey);
   const [fresh, setFresh] = useState(false);
@@ -109,8 +96,6 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
     audio.play().catch(stop);
   }, [alert.audio, playback, stop]);
 
-  // Re-measured when the play button appears or disappears too: that changes
-  // the text's available width without a resize or a text change.
   useEffect(() => {
     setOverflow(0);
     const measure = () => {
@@ -122,10 +107,9 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
     const t = setTimeout(measure, 50);
     window.addEventListener("resize", measure);
     return () => { clearTimeout(t); window.removeEventListener("resize", measure); };
-    // `fresh` is in here because the unseen dot takes width off the text.
   }, [alert.text, alert.audio, fresh]);
 
-  const speed = 80; // pixels per second
+  const speed = 80;
   const pauseDuration = 1.5;
   const returnDuration = 0.5;
   const scrollDuration = overflow > 0 ? Math.max(overflow / speed, 1.5) : 0;
@@ -148,7 +132,6 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
 
   return (
     <div
-      // Shorter on a phone: 52px is a quarter of the map's height there.
       className="relative shrink-0 flex items-center gap-2 px-3 py-1.5 min-h-[38px] lg:py-2.5 lg:min-h-[52px] border rounded-lg text-xs lg:text-[13px] overflow-hidden transition-[background-color,border-color,box-shadow] duration-700"
       style={
         fresh
@@ -160,8 +143,7 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
           : { borderColor: "#27272a", backgroundColor: "rgb(24 24 27 / 0.5)" }
       }
     >
-      {/* Persistent audio element — iOS Safari plays detached `new Audio()`
-          instances unreliably, so radio clips go through this DOM element. */}
+      {/* DOM-attached: iOS Safari plays detached `new Audio()` unreliably. */}
       <audio
         ref={audioRef}
         preload="auto"
@@ -176,7 +158,6 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
         }}
       />
 
-      {/* Unseen marker — pulses for as long as the alert counts as new */}
       {fresh && (
         <span className="relative shrink-0 flex h-2 w-2">
           <span
@@ -190,12 +171,10 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
         </span>
       )}
 
-      {/* Source label */}
       <span className={`px-1.5 py-0.5 rounded bg-zinc-800 text-[11px] uppercase tracking-wide font-medium shrink-0 ${alert.color}`}>
         {alert.label}
       </span>
 
-      {/* Play control for radio, flag / type icon for everything else */}
       {alert.audio ? (
         <button
           type="button"
@@ -214,7 +193,6 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
         alert.icon && <span className="shrink-0">{alert.icon}</span>
       )}
 
-      {/* Scrolling text */}
       <div ref={containerRef} className="flex-1 min-w-0 overflow-hidden">
         <motion.span
           key={alert.text}
@@ -234,10 +212,8 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
         </motion.span>
       </div>
 
-      {/* Time */}
       <span className="text-zinc-500 shrink-0">{time}</span>
 
-      {/* Playback progress, along the bottom edge */}
       {playback !== "idle" && (
         <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-zinc-800">
           <div

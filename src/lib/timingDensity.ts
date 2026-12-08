@@ -1,18 +1,10 @@
-// What the timing table gives up as the split divider narrows it, in order:
-// thinner minisector bars, a compressed driver column, no PIT column, no tire
-// column. Level 4 is the floor, so the drag never clips content.
-//
-// TimingBoard (header) and DriverRow (rows) both build their grid from here so
-// the two cannot drift out of alignment.
-
+// What the timing table gives up as the divider narrows it. TimingBoard and DriverRow both build their grid here.
 export const DENSITY_LEVELS = [0, 1, 2, 3, 4] as const;
 
 export type Density = (typeof DENSITY_LEVELS)[number];
 
 export interface DensityLevel {
-  /** Width of one minisector bar. `gap-1` adds SEGMENT_GAP between them. */
   bar: number;
-  /** Width of the position + driver code column. */
   driver: number;
   pit: boolean;
   tire: boolean;
@@ -26,11 +18,8 @@ export const DENSITY: Record<Density, DensityLevel> = {
   4: { bar: 9, driver: 88, pit: false, tire: false },
 };
 
-/** `gap-1` between minisector bars. */
 const SEGMENT_GAP = 4;
-/** `gap-3` between grid columns. */
 const COLUMN_GAP = 12;
-/** `px-3` on the row. */
 const ROW_PADDING = 24;
 
 const GAP_COLUMN = 72;
@@ -47,7 +36,6 @@ export interface SectorCounts {
   places?: boolean;
 }
 
-/** Minisector count per sector, from whichever driver has reported segments. */
 export function sectorCounts(driver?: {
   sector1SegmentCount?: number;
   sector2SegmentCount?: number;
@@ -60,13 +48,10 @@ export function sectorCounts(driver?: {
   };
 }
 
-/** Width one minisector occupies, bar plus the gap after it. */
 export function segmentWidth(level: Density): number {
   return DENSITY[level].bar + SEGMENT_GAP;
 }
 
-/** Cap on bar stretch: the `1fr` sector columns hand over any surplus, and
- *  without a limit the bars read as blocks rather than segments. */
 export function maxBarWidth(level: Density): number {
   return DENSITY[level].bar + 10;
 }
@@ -88,8 +73,6 @@ function columnWidths(level: Density, counts: SectorCounts): number[] {
   ];
 }
 
-/** `grid-template-columns` for a level. Minisectors are `minmax(Npx, 1fr)` so
- *  width past level 0 spreads across them instead of gapping on the right. */
 export function gridColumns(level: Density, counts: SectorCounts): string {
   const { driver, pit, tire } = DENSITY[level];
   const segment = segmentWidth(level);
@@ -111,14 +94,12 @@ export function placesExtraWidth(counts: SectorCounts): number {
   return counts.places ? PLACES_COLUMN : 0;
 }
 
-/** The width a level needs before anything would be clipped. */
 export function tableWidth(level: Density, counts: SectorCounts): number {
   const widths = columnWidths(level, counts);
   const total = widths.reduce((sum, w) => sum + w, 0);
   return total + COLUMN_GAP * (widths.length - 1) + ROW_PADDING;
 }
 
-/** The richest level that fits in `width`. */
 export function densityForWidth(width: number, counts: SectorCounts): Density {
   for (const level of DENSITY_LEVELS) {
     if (tableWidth(level, counts) <= width) return level;
@@ -126,12 +107,10 @@ export function densityForWidth(width: number, counts: SectorCounts): Density {
   return 4;
 }
 
-/** Level 4: every step on the ladder spent. The divider stops here. */
 export function minTableWidth(counts: SectorCounts): number {
   return tableWidth(4, counts);
 }
 
-/** Level 0: nothing given up. Past this the minisector columns stretch. */
 export function fullTableWidth(counts: SectorCounts): number {
   return tableWidth(0, counts);
 }

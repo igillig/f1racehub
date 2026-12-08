@@ -54,9 +54,6 @@ export function useNextF1Session(): NextSessionState {
 
   const fetchSessions = useCallback(() => {
     const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    // Fetch directly from OpenF1 — no auth needed for session schedule,
-    // and this way the landing works even when the proxy isn't running.
-    // Fall back to proxy URL if the direct fetch fails (e.g. CORS in some envs).
     const direct = `https://api.openf1.org/v1/sessions?date_start>=${yesterday}`;
     const fallback = `/api/proxy/api/sessions?date_start>=${yesterday}`;
 
@@ -78,13 +75,10 @@ export function useNextF1Session(): NextSessionState {
       .then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.json(); })
       .then(parse)
       .catch(() =>
-        // Proxy fallback
         fetch(fallback)
           .then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.json(); })
           .then(parse)
           .catch(() =>
-            // Last resort: the proxy's current session (works even if OpenF1's
-            // schedule endpoint is down while a session is live).
             fetch("/api/proxy/api/state")
               .then((r) => { if (!r.ok) throw new Error(`${r.status}`); return r.json(); })
               .then((state: { session?: OpenF1Session }) => {
@@ -98,7 +92,6 @@ export function useNextF1Session(): NextSessionState {
 
   useEffect(() => {
     fetchSessions();
-    // Re-check every 60s to detect when a session goes live
     const id = setInterval(fetchSessions, 60_000);
     return () => clearInterval(id);
   }, [fetchSessions]);
@@ -112,7 +105,6 @@ export function useNextF1Session(): NextSessionState {
     return () => clearInterval(id);
   }, [nextSession]);
 
-  // Session is live when its start has passed but end hasn't (upcoming already filters date_end > now)
   const isLive = nextSession !== null && new Date(nextSession.date_start).getTime() <= Date.now();
 
   return { nextSession, weekendSessions, loading, isLive, countdown };

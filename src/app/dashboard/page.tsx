@@ -31,8 +31,6 @@ const PLACES_FOR_MS = 8_000;
 
 export default function DashboardPage() {
   const { t, language } = useLanguage();
-  // How far behind live this viewer wants to be. It belongs to the browser, so
-  // it is read here and handed to the stream rather than decided inside it.
   const delay = useBroadcastDelay();
   const {
     drivers,
@@ -56,8 +54,6 @@ export default function DashboardPage() {
   >("map");
   const [tableExpanded, setTableExpanded] = useState(false);
 
-  // Desktop split between the timing table and the map. The circuit's
-  // minisector count sets the table's floor, so the counts come from the data.
   const places = usePeriodicReveal(
     drivers.some((d) => d.gridPosition),
     PLACES_EVERY_MS,
@@ -88,7 +84,6 @@ export default function DashboardPage() {
           !newestMessage.message.includes("TRACK SURFACE SLIPPERY") &&
           !newestMessage.message.includes("WAVED BLUE FLAG") &&
           !newestMessage.message.includes("BLUE FLAG") &&
-          // In race/sprint, "time deleted" notices are not actionable for viewers
           !(isRace && newestMessage.message.includes("DELETED")) &&
           !(isRace && newestMessage.message.includes("WILL BE REINSTATED"));
         if (isInterestingMessage) {
@@ -107,8 +102,6 @@ export default function DashboardPage() {
     [],
   );
 
-  // Colour the alert strip flashes in. Mirrors the icon chain below: a red
-  // flag should not announce itself in the same colour as a track limits note.
   const alertAccent = (m: string): string => {
     if (m.includes("RED FLAG")) return "#ef4444";
     if (m.includes("CHEQUERED")) return "#e4e4e7";
@@ -135,11 +128,7 @@ export default function DashboardPage() {
 
     if (!msg && !radio) return null;
 
-    // Strict recency alone buries every radio: race control talks constantly
-    // (pit lane clear, track limits, notes), so a clip that lands between two
-    // of those messages was on screen for a second or not at all. A fresh
-    // radio holds the strip for a few seconds unless something that actually
-    // changes the race arrives on top of it.
+    // A fresh radio holds the strip for a few seconds; otherwise race control buries it instantly.
     const RADIO_DWELL_MS = 20_000;
     const majorMessage = (m: string) =>
       /RED FLAG|SAFETY CAR|CHEQUERED|SUSPENDED|SESSION WILL|RESTART|GREEN LIGHT|ABORT/i.test(
@@ -154,8 +143,6 @@ export default function DashboardPage() {
       const driver = drivers.find((d) => d.driverNumber === radio.racingNumber);
       const who = driver ? driver.code : `#${radio.racingNumber}`;
       const turns = radioTurns(radio, language);
-      // One voice: `HAM: "…"`. Two: each turn gets its own tag, so the strip
-      // reads like the exchange it is.
       const spoken =
         turns.length > 1
           ? turns
@@ -174,8 +161,6 @@ export default function DashboardPage() {
             : "";
       return {
         label: t("alert.radio"),
-        // The caption lands a few seconds after the clip, so the strip shows
-        // the driver first and the words as soon as they exist.
         text: spoken || who,
         time: radio.utc,
         icon: "📻" as string | null,
@@ -216,8 +201,6 @@ export default function DashboardPage() {
     };
   })();
 
-  // Priority order: signalrDegraded > replay > standby > reconnecting
-  // Only one banner is shown at a time; standby/replay suppress the generic reconnecting message.
   const activeBanner: BannerConfig | null = (() => {
     if (signalrDegraded)
       return {
@@ -327,7 +310,6 @@ export default function DashboardPage() {
               tableExpanded ? "overflow-y-auto lg:overflow-visible" : ""
             } ${split.dragging ? "select-none" : ""}`}
           >
-          {/* Mobile timing board */}
           <div
             className={`lg:hidden ${
               tableExpanded ? "shrink-0" : "flex-[60] min-h-0"
@@ -347,9 +329,6 @@ export default function DashboardPage() {
             />
           </div>
 
-          {/* Desktop timing board — explicit width so the divider can trade it
-              against the map. Until the container is measured there is no width
-              and the table falls back to its intrinsic size. */}
           <div
             className="hidden lg:block lg:flex-none min-h-0 overflow-x-auto"
             style={{
@@ -371,7 +350,6 @@ export default function DashboardPage() {
             />
           </div>
 
-          {/* Divider. Double-click restores the full table. */}
           <div
             role="separator"
             aria-orientation="vertical"
@@ -390,7 +368,6 @@ export default function DashboardPage() {
             />
           </div>
 
-          {/* Tab panel — full when split, icon-only strip when tableExpanded */}
           {(() => {
             const tabs = [
               { id: "map"        as const, label: t("tab.map"),     icon: Map,           color: "#38bdf8" },
@@ -401,8 +378,6 @@ export default function DashboardPage() {
 
             return (
               <div
-                // Expanded, the column scrolls and this gets pushed below
-                // the fold instead of squashed to a bar of headers.
                 className={`${
                   tableExpanded
                     ? "min-h-[320px] shrink-0 lg:min-h-0 lg:flex-1"
@@ -411,7 +386,6 @@ export default function DashboardPage() {
                 style={{ minWidth: tableExpanded ? undefined : 220 }}
               >
                 <div className="border border-zinc-800 rounded-lg bg-zinc-900/50 overflow-hidden flex flex-col flex-1 min-h-0">
-                  {/* Tab bar */}
                   <div className="flex shrink-0 border-b border-zinc-800 bg-zinc-950/40">
                     {tabs.map((tab) => (
                       <button
@@ -444,7 +418,6 @@ export default function DashboardPage() {
                     ))}
                   </div>
 
-                  {/* Tab content */}
                   <div className="flex-1 min-h-0 overflow-hidden">
                       {activeTab === "map" &&
                         (() => {

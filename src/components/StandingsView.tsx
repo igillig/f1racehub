@@ -19,7 +19,6 @@ const f1Wide = { fontFamily: "'Formula1 Display Wide', sans-serif" } as const;
 type View = "drivers" | "teams";
 
 interface Props {
-  /** Standings resolved on the server; null when they couldn't be loaded. */
   data: ChampionshipSnapshot | null;
 }
 
@@ -27,9 +26,8 @@ function hex(c: string) {
   return c.startsWith("#") ? c : `#${c}`;
 }
 
-/** Position change vs the start of the latest meeting. */
 function Delta({ start, current }: { start: number; current: number }) {
-  const diff = start - current; // positive → gained places
+  const diff = start - current;
   if (diff === 0) {
     return (
       <span className="text-[10px] text-zinc-600 tabular-nums leading-none">
@@ -50,7 +48,6 @@ function Delta({ start, current }: { start: number; current: number }) {
   );
 }
 
-/** Points bar filled in the team colour, scaled to the leader. */
 function PointsBar({
   points,
   max,
@@ -126,7 +123,6 @@ function TeamLogo({ teamName, colour }: { teamName: string; colour: string }) {
     );
   }
 
-  // Fallback: solid colour chip (teams without a logo asset).
   return (
     <span
       className="h-9 w-9 flex-none rounded-md"
@@ -178,7 +174,6 @@ function DriverRow({
           : undefined
       }
     >
-      {/* team-colour accent */}
       <span
         className="absolute left-0 top-0 bottom-0 w-1"
         style={{ background: colour }}
@@ -192,7 +187,6 @@ function DriverRow({
 
       <Avatar driver={d} />
 
-      {/* name + team + bar */}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           {iso && (
@@ -234,7 +228,6 @@ function DriverRow({
         </div>
       </div>
 
-      {/* points */}
       <div className="flex flex-col items-end flex-none pl-1">
         <span
           className="text-lg sm:text-2xl text-white tabular-nums leading-none"
@@ -339,9 +332,7 @@ export default function StandingsView({ data }: Props) {
   const { t } = useLanguage();
   const [view, setView] = useState<View>("drivers");
 
-  // Skip the entrance animation on first paint so the server-rendered rows
-  // are visible straight away — both for readers and for crawlers that don't
-  // run JS. Switching views afterwards animates normally.
+  // No entrance animation on first paint, so server-rendered rows are visible without JS.
   const [animateEnter, setAnimateEnter] = useState(false);
   useEffect(() => setAnimateEnter(true), []);
 
@@ -366,7 +357,6 @@ export default function StandingsView({ data }: Props) {
         backgroundImage: `repeating-linear-gradient(-60deg, transparent 0px, transparent 38px, rgba(255,255,255,0.012) 38px, rgba(255,255,255,0.012) 39px)`,
       }}
     >
-      {/* red glow */}
       <div
         className="pointer-events-none absolute inset-x-0 top-0 h-64"
         style={{
@@ -375,7 +365,6 @@ export default function StandingsView({ data }: Props) {
         }}
       />
 
-      {/* Header */}
       <header className="sticky top-0 z-20 border-b border-zinc-800/60 bg-background/80 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
           <Link
@@ -395,7 +384,6 @@ export default function StandingsView({ data }: Props) {
       </header>
 
       <main className="relative z-10 mx-auto max-w-3xl px-4 pb-16 pt-8">
-        {/* Title */}
         <div className="mb-6 text-center">
           <div className="mb-3 flex items-center justify-center gap-3">
             <div className="h-px w-8 bg-primary opacity-70" />
@@ -411,9 +399,6 @@ export default function StandingsView({ data }: Props) {
             className="text-[clamp(2rem,10vw,4rem)] uppercase leading-none text-white"
             style={f1Wide}
           >
-            {/* The design shows just the year; the full heading is kept in the
-                markup so the page has a descriptive h1 for search engines and
-                screen readers. */}
             <span className="sr-only">
               {t("standings.heading", { year: year ?? "" })}
             </span>
@@ -429,7 +414,6 @@ export default function StandingsView({ data }: Props) {
           )}
         </div>
 
-        {/* Toggle */}
         <div className="mb-6 flex justify-center">
           <div className="inline-flex rounded-full border border-zinc-800 bg-zinc-900/50 p-1">
             {tabs.map((tab) => (
@@ -454,7 +438,6 @@ export default function StandingsView({ data }: Props) {
           </div>
         </div>
 
-        {/* Content */}
         {error ? (
           <div className="py-20 text-center">
             <div className="mb-3 text-4xl opacity-20">🏁</div>

@@ -48,25 +48,14 @@ import { createStreamBuffer, MAX_DELAY_MS } from "./stream-buffer.js";
 
 const PORT = process.env.PORT || 4000;
 
-// Mode: "auto" | "signalr" | "replay".
-// The official F1 SignalR feed is the only live source. "auto" and "signalr"
-// are the same thing: start the feed if there are F1 credentials, and
-// let the idle supervisor drop to replay when nothing is on air. OpenF1 is
-// only used through its FREE REST tier (replay archive, calendar, standings).
-// The old "mqtt" / "openf1" / "live-polling" modes were removed with the paid
-// OpenF1 tier; they are read as "auto".
 const LEGACY_MODES = new Set(["mqtt", "openf1", "live-polling"]);
 const PROXY_MODE = process.env.PROXY_MODE || "auto";
 
-// The one shared state every source mutates in place (OpenF1-shaped).
 let currentState = {};
-// Map<clientId, Set<res>> — clientId identifies a browser (localStorage), so
-// multiple tabs share one id. Each tab gets its own connection in the Set;
-// unique viewers = number of clientIds. Never kill an existing connection on
-// reconnect: two tabs with the same id would terminate each other in a loop.
+// clientId identifies a browser, shared by its tabs. Never kill an existing connection on reconnect:
+// two tabs with the same id would terminate each other in a loop.
 let sseClients = new Map();
-// Map<clientId, lastSeenMs> — landing page viewers tracked via /health ping
-const LANDING_TTL_MS = 35000; // 15s poll + buffer
+const LANDING_TTL_MS = 35000;
 const landingViewers = new Map();
 function pruneLandingViewers() {
   const cutoff = Date.now() - LANDING_TTL_MS;
@@ -75,23 +64,13 @@ function pruneLandingViewers() {
   }
 }
 
-// Read-through cache for the OpenF1 REST passthrough, keyed by path+query.
-// Absorbs landing-page polling from many viewers and, more importantly, keeps
-// the last good body around to serve when OpenF1 is down. Backed by SQLite
-// (openf1_cache) so a proxy restart doesn't start out with nothing to serve.
 const openf1Cache = new Map();
 const OPENF1_FRESH_MS = 30_000;
 
-// Endpoints whose query is a date range the client re-filters anyway, so the
-// newest stored body of the endpoint is a usable fallback even when its query
-// string differs. The landing's key rolls over at midnight
-// (`date_start>=<yesterday>`), which would otherwise orphan the stored body
-// exactly when OpenF1 being down matters most. championship_* is excluded on
-// purpose: it is keyed to a meeting, and serving another meeting's standings
-// would be wrong rather than merely stale.
+// Query-agnostic fallback: the landing's date filter rotates its key at midnight. championship_* is
+// excluded: another meeting's standings would be wrong, not just stale.
 const OPENF1_QUERY_AGNOSTIC = new Set(["/api/sessions", "/api/meetings"]);
 
-/** Last good body for a request: memory first, then SQLite. */
 function lookupOpenF1Cache(cacheKey, pathname) {
   const hot = openf1Cache.get(cacheKey);
   if (hot) return hot;
@@ -102,7 +81,6 @@ function lookupOpenF1Cache(cacheKey, pathname) {
         ? readOpenF1CacheNewestForPath(pathname)
         : null);
     if (row) {
-      // Warm the hot map so a restart pays one SQLite read, not one per request.
       openf1Cache.set(cacheKey, { body: row.body, ts: row.ts });
       return { body: row.body, ts: row.ts };
     }
@@ -117,58 +95,36 @@ function storeOpenF1Cache(cacheKey, pathname, body) {
   try {
     writeOpenF1Cache(cacheKey, pathname, body);
   } catch (err) {
-    // A cache write must never fail the response it came from.
     console.warn(`[proxy] OpenF1 cache write failed: ${err.message}`);
   }
 }
 
-// ── SSE delivery ──────────────────────────────────────────────────────────────
-//   1. Coalesce. Sources only mark the state dirty; one timer flushes at 10 Hz.
-//   2. Deltas. A frame carries only the keys that changed since the last one,
-//      and inside `timing` only the drivers that changed. Safe without
-//      sequence numbers: SSE runs over TCP, so a client can only fall out of
-//      sync through a frame skipped here (`_needsFull` resends everything) or
-//      a dropped connection (EventSource reconnects into a fresh `initial`).
-//   3. Skip, don't queue. A client whose socket holds MAX_PENDING_BYTES loses
-//      the frame and resyncs with the full state on the next one it accepts,
-//      instead of drifting further behind for the rest of the session.
-// See PERFORMANCE.md for the measurements behind each one.
-
-const BROADCAST_INTERVAL_MS = 100; // 10 Hz
-let lastSent = {}; // key -> last serialised value
-let lastSentTiming = {}; // driver number -> last serialised timing entry
+// Updates are coalesced at 10 Hz and sent as deltas (per driver inside `timing`). A client that falls
+// behind skips frames and resyncs with the full state instead of queueing.
+const BROADCAST_INTERVAL_MS = 100;
+let lastSent = {};
+let lastSentTiming = {};
 
 function resetChangeTracking() {
   lastSent = {};
   lastSentTiming = {};
 }
 
-// Skip frames for a client holding more than this much unflushed data. Node's
-// default highWaterMark (16 KB) is useless as a signal here — a single frame
-// exceeds it, so write() reports congestion even on a healthy connection.
+// Node's highWaterMark is useless here: a single frame exceeds it.
 const MAX_PENDING_BYTES = 256 * 1024;
-// Past this the socket is not coming back. Drop it and let the browser's
-// EventSource reconnect into a fresh snapshot.
 const KILL_PENDING_BYTES = 4 * 1024 * 1024;
 
 let updatePending = false;
 const delivery = { sent: 0, skipped: 0, dropped: 0, resyncs: 0 };
 
-// When a source last handed us something to send (not keepalives).
 let lastBroadcastAt = Date.now();
 
-// Rolling window of everything broadcast, so a viewer can join the stream
-// behind live without being shown the present first. See stream-buffer.js.
 const streamBuffer = createStreamBuffer();
 
-// Every frame carries the proxy's clock in the SSE `id:` field. A viewer
-// running the stream behind live needs it twice: to know when a frame is due,
-// and to measure how far their own clock sits from this one.
 function sseFrame(event, data, ts = Date.now()) {
   return `id: ${ts}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-// Write one frame honouring backpressure. Returns false if it was not written.
 function writeFrame(client, frame) {
   if (client.writableEnded || client.destroyed) return false;
   const pending = client.writableLength;
@@ -196,16 +152,11 @@ function writeFrame(client, frame) {
 
 function flushUpdate() {
   updatePending = false;
-  // No early return when nobody is connected: the delay buffer is a viewer
-  // that never disconnects, and it has to be warm before the first real one
-  // arrives or that viewer has nothing to join behind.
+  // No early return without clients: the delay buffer must be warm before the first viewer arrives.
   const ts = Date.now();
 
-  // Lean frame: only what differs from what we last put on the wire.
   const lean = {};
   for (const [key, value] of Object.entries(currentState)) {
-    // `timing` gets per-driver granularity — it is the bulk of the payload and
-    // a single driver crossing a sector used to resend all 22.
     if (key === "timing" && value && typeof value === "object") {
       const changed = {};
       for (const [num, entry] of Object.entries(value)) {
@@ -224,7 +175,6 @@ function flushUpdate() {
     lean[key] = value;
   }
 
-  // Nothing moved since the last frame — say nothing.
   if (Object.keys(lean).length === 0) {
     drainLocationFixes();
     return;
@@ -232,15 +182,11 @@ function flushUpdate() {
 
   const leanFrame = sseFrame("update", lean, ts);
   streamBuffer.record(leanFrame, ts);
-  let fullFrame = null; // built only if some client fell behind
+  let fullFrame = null;
 
   for (const [clientId, connections] of sseClients) {
     for (const client of connections) {
       if (client._needsFull) {
-        // This client missed at least one frame, so an occasional key we have
-        // already marked as sent may never have reached it. Send everything.
-        // Stamped with this frame's time like any other, which is what lets a
-        // delayed viewer queue the resync instead of jumping to the present.
         if (fullFrame === null)
           fullFrame = sseFrame("update", currentState, ts);
         if (writeFrame(client, fullFrame)) {
@@ -257,18 +203,12 @@ function flushUpdate() {
 
   drainLocationFixes();
 
-  // Taken after the frame for this timestamp — and after the GPS queue is
-  // drained — so the snapshot and the frames replayed on top of it never carry
-  // the same data twice.
+  // After the frame and the GPS drain, so snapshot and replayed frames never overlap.
   if (streamBuffer.snapshotDue(ts)) {
     streamBuffer.recordSnapshot(sseFrame("initial", currentState, ts), ts);
   }
 }
 
-// GPS fixes are a delivery queue, not state: once a frame carries them they are
-// gone. `location` still holds each driver's newest fix for everything else.
-// Nothing drains while no client is connected, which is why queueLocationFix
-// caps each queue.
 function drainLocationFixes() {
   if (!currentState.location_fixes) return;
   for (const num of Object.keys(currentState.location_fixes)) {
@@ -280,7 +220,6 @@ setInterval(() => {
   if (updatePending) flushUpdate();
 }, BROADCAST_INTERVAL_MS).unref();
 
-// Worst per-client backlog right now, in KB — surfaced on /health.
 function maxPendingKB() {
   let worst = 0;
   for (const connections of sseClients.values()) {
@@ -291,7 +230,6 @@ function maxPendingKB() {
   return Math.round(worst / 1024);
 }
 
-// Report congestion, but only when there is something new to say.
 let lastReported = { skipped: 0, dropped: 0 };
 setInterval(() => {
   if (
@@ -307,29 +245,21 @@ setInterval(() => {
   lastReported = { skipped: delivery.skipped, dropped: delivery.dropped };
 }, 10_000).unref();
 
-// Broadcast to all SSE clients. "update" is coalesced; control events go out
-// immediately and are never skipped — a client that misses a reset would keep
-// showing the previous session.
+// Control events go out immediately and are never skipped: a missed reset leaves the old session on screen.
 function broadcastSSE(event, data) {
-  // Any call here means a source produced something. The idle supervisor reads
-  // it to tell a live source that is working from one that is merely connected.
   lastBroadcastAt = Date.now();
 
   if (event === "update") {
-    // The flush reads currentState directly (every source mutates it in place),
-    // so the payload passed here is redundant.
     updatePending = true;
     return;
   }
 
-  updatePending = false; // superseded by the frame below
-  resetChangeTracking(); // next update must carry everything again
+  updatePending = false;
+  resetChangeTracking();
 
   const ts = Date.now();
   const frame = sseFrame(event, data, ts);
-  // Recorded like any other frame, never cleared: a viewer running a minute
-  // behind still has the end of the previous session on screen and has to be
-  // told about the reset when it reaches them, not when it happens.
+  // Recorded, not cleared: a delayed viewer must get the reset when they reach it.
   streamBuffer.record(frame, ts);
   for (const [clientId, connections] of sseClients) {
     for (const client of connections) {
@@ -344,11 +274,8 @@ function broadcastSSE(event, data) {
   }
 }
 
-// ── Retirement inference ──────────────────────────────────────────────────────
-// SignalR's Retired field only comes as a delta, so a proxy restarted mid-race
-// never learns about drivers who retired before it. Inferred (Race/Sprint
-// only) when BOTH hold: no gap and no interval, and >3 laps behind the leader.
-// The lap gap alone fires on drivers whose lap data simply didn't load.
+// Retired only comes as a delta, so a proxy restarted mid-race infers it: no gap, no interval and
+// more than 3 laps down.
 function inferRetiredDrivers() {
   if (!currentState.timing) return;
   const sessionType = currentState.session?.session_type;
@@ -358,7 +285,7 @@ function inferRetiredDrivers() {
   if (entries.length === 0) return;
 
   const leaderLap = Math.max(...entries.map((e) => e.lap_number || 0));
-  if (leaderLap < 5) return; // too early to infer
+  if (leaderLap < 5) return;
 
   let changed = false;
   for (const entry of entries) {
@@ -379,37 +306,20 @@ function inferRetiredDrivers() {
 
 setInterval(inferRetiredDrivers, 30_000).unref();
 
-// ── Session watchdog ──────────────────────────────────────────────────────────
-// While in replay, asks the official feed every 60 s whether a session is on
-// air, and switches to SignalR as soon as one is.
-
 const WATCHDOG_INTERVAL_MS = 60_000;
 let sessionWatchdog = null;
 
 function clearCurrentState() {
   for (const key of Object.keys(currentState)) delete currentState[key];
-  // The clip cache is keyed by URL, but the pending queue belongs to the
-  // session being torn down — nothing is listening for those transcripts.
   resetTranscriptionCache();
   broadcastSSE("reset", {});
 }
 
-// Between sessions the probe answers the same thing every 60 s; log a verdict
-// only when it changes.
 let lastProbeReason = "";
 
-/**
- * Ask the official feed whether a session is on air, and upgrade if it is.
- *
- * The feed is the only oracle: OpenF1 returns 401 for its entire REST API
- * *while* a session is live, so it cannot tell a session started — asking it
- * first is how the proxy once sat in replay through a whole FP2.
- */
-// The watchdog's last answer from the feed, for /health. It only logs when
-// the reason changes, so without this a watchdog that stopped asking looks
-// exactly like one that keeps hearing "nothing on air".
 let lastProbe = null;
 
+// The feed is the only oracle: OpenF1 answers 401 for its whole REST while a session is live.
 async function upgradeViaFeedProbe() {
   const verdict = await probeLiveSession();
   lastProbe = { at: new Date().toISOString(), live: verdict.live, reason: verdict.reason };
@@ -439,7 +349,6 @@ async function tryUpgradeToLive() {
     stopSessionWatchdog();
     return;
   }
-  // Without a token there is no live source to upgrade to.
   if (!hasF1Credentials()) return;
 
   try {
@@ -448,12 +357,6 @@ async function tryUpgradeToLive() {
     console.error("[proxy] Watchdog check error:", err.message);
   }
 }
-
-// ── Keeping the demo alive ───────────────────────────────────────────────────
-// startReplay() can fail for reasons that pass: OpenF1 unreachable on a cold
-// archive, a locked SQLite file. Nothing else in the proxy notices, and a dead
-// replay is a dead dashboard — no frames, no banner, nothing to look at — so
-// retry with backoff until it takes.
 
 const REPLAY_RETRY_BASE_MS = 30_000;
 const REPLAY_RETRY_MAX_MS = 5 * 60_000;
@@ -468,9 +371,7 @@ async function startReplaySupervised(attempt = 0) {
     clearTimeout(replayRetryTimer);
     replayRetryTimer = null;
   }
-  // A pending retry outlives the reason it was scheduled: the watchdog may have
-  // gone live in the meantime, and starting the demo on top of a live session
-  // would broadcast last weekend's race over it.
+  // Starting the demo on top of a live session would broadcast last weekend's race over it.
   if (aLiveSourceIsUp()) return;
 
   const ok = await startReplay(broadcastSSE, currentState);
@@ -490,16 +391,9 @@ async function startReplaySupervised(attempt = 0) {
   replayRetryTimer.unref?.();
 }
 
-// ── Live-source idle supervisor ──────────────────────────────────────────────
-// SignalR can be "running" and deliver nothing (startup connects without
-// knowing whether anything is on air). Two exits back to replay: the feed
-// saying its session is over (fast), and 5 min of silence (slow — e.g. a
-// client retrying forever on an expired token).
-
+// Back to replay when the feed says its session is over (fast) or after 5 min of silence (slow).
 const LIVE_IDLE_LIMIT_MS = 5 * 60_000;
 const LIVE_IDLE_CHECK_MS = 60_000;
-// How long a finished session stays on screen (final classification, last
-// radios) before cutting to the demo. Counted from its scheduled end.
 const POST_SESSION_GRACE_MS = 30 * 60_000;
 
 async function checkLiveSourceIdle() {
@@ -508,20 +402,13 @@ async function checkLiveSourceIdle() {
   const feed = getFeedLiveness();
   const idleMs = Date.now() - lastBroadcastAt;
   const silent = idleMs >= LIVE_IDLE_LIMIT_MS;
-  // Only the feed's own "finished/archived" acts immediately. A session merely
-  // past its scheduled end is not over: a long red flag outruns the schedule
-  // and is still worth watching.
   if (!feed.over && !silent) return;
 
-  // A session the feed confirms is on air means this is a quiet moment (red
-  // flag, a gap between runs in Practice), not a dead source. Asked first: it
-  // is in-memory, and it stays right while OpenF1 is locked out with 401.
+  // A confirmed live session means a quiet moment (red flag, gap between runs), not a dead source.
   if (feed.live === true) return;
 
-  // A session that just finished keeps its final classification on screen
-  // instead of cutting to the demo at the chequered flag. Only a session that
-  // ended recently: on startup between sessions the feed reports the previous
-  // one as over too, hours after its end, and that must not hold anything.
+  // Keep a just-finished session on screen, but only a recent one: between sessions the feed reports
+  // the previous one as over for hours.
   if (
     feed.over &&
     Number.isFinite(feed.endMs) &&
@@ -542,14 +429,9 @@ async function checkLiveSourceIdle() {
 
 setInterval(checkLiveSourceIdle, LIVE_IDLE_CHECK_MS).unref();
 
-// ── Session archive maintenance ──────────────────────────────────────────────
-// Downloads the latest finished session into SQLite (and backfills topics
-// OpenF1 consolidated late), then moves the replay onto it. Every mode.
-
 const ARCHIVE_CHECK_INTERVAL_MS = 10 * 60_000;
 const ARCHIVE_FIRST_CHECK_DELAY_MS = 5 * 60_000;
 
-/** Restart the demo, e.g. onto a newer source. */
 function restartReplay(reason) {
   console.log(`[proxy] ${reason} — restarting replay`);
   stopReplay();
@@ -557,7 +439,6 @@ function restartReplay(reason) {
   startReplaySupervised();
 }
 
-/** A recording that just became usable takes over the demo. */
 function switchToNewerRecording() {
   if (replayHasNewerSource()) restartReplay("Newer live-feed recording available");
 }
@@ -567,7 +448,6 @@ async function maintainSessionArchive() {
     await ensureLatestSessionArchived({
       onNewSessionReady: (session) => {
         if (!isReplayRunning()) return;
-        // A recording of the live feed beats any OpenF1 archive.
         if (getReplaySource() === "signalr-recording") return;
         const alreadyOnIt =
           currentState.session?.session_key === session.session_key &&
@@ -590,8 +470,6 @@ async function maintainSessionArchive() {
   } catch (err) {
     console.warn(`[proxy] Recording maintenance failed: ${err.message}`);
   }
-  // Piggybacks on the same timer: the landing's sessions key carries the
-  // current date, so without a prune the table grows by one row per day.
   try {
     const dropped = pruneOpenF1Cache();
     if (dropped > 0)
@@ -601,7 +479,6 @@ async function maintainSessionArchive() {
   }
 }
 
-// Delayed so it doesn't race startReplay downloading the same session.
 setTimeout(() => {
   maintainSessionArchive();
   setInterval(maintainSessionArchive, ARCHIVE_CHECK_INTERVAL_MS);
@@ -622,10 +499,7 @@ function stopSessionWatchdog() {
   }
 }
 
-// ── /health sections ─────────────────────────────────────────────────────────
-// Both read SQLite, which can fail for reasons unrelated to streaming (locked
-// or corrupt file, wrong native ABI). They report a degraded section instead
-// of failing /health, which every browser polls.
+// SQLite failures degrade a /health section instead of failing it.
 function transcriptionHealth() {
   const base = { enabled: isTranscriptionEnabled() };
   if (!base.enabled) return base;
@@ -641,7 +515,6 @@ function archiveHealth() {
     downloading: isArchiveDownloading(),
     replayFromDB: isReplayUsingDB(),
     replaySource: getReplaySource(),
-    // Why the newest recording isn't playing, when it isn't.
     recordingNote: recordingReplayNote(),
   };
   try {
@@ -668,8 +541,6 @@ function archiveHealth() {
   }
 }
 
-// The SQLite-backed /health sections change on the scale of minutes; cache
-// them so /health stays cheap however often it is asked.
 const HEALTH_CACHE_MS = 30_000;
 let healthCache = { at: 0, archive: null, transcription: null };
 function cachedHealthSections() {
@@ -700,11 +571,6 @@ function replaySessionInfo() {
   };
 }
 
-// ── Status on the stream ─────────────────────────────────────────────────────
-// What the dashboard needs to know about the proxy (mode, whether the feed is
-// connected, how many are watching) travels on the SSE stream itself, sent on
-// connect and whenever it changes. Every tab used to ask /health every 15 s
-// and /api/viewers every 10 s for it.
 const STATUS_CHECK_MS = 5000;
 let lastStatusJson = "";
 
@@ -716,8 +582,7 @@ function proxyStatus() {
   };
 }
 
-// No `id:` on purpose: the browser takes the id as the proxy's clock, and a
-// status frame is not part of the timeline.
+// No `id:`: the browser reads the id as the proxy's clock, and status is not part of the timeline.
 function statusFrame(json) {
   return `event: status\ndata: ${json}\n\n`;
 }
@@ -745,7 +610,6 @@ const handleRequest = async (req, res) => {
 
   const reqUrl = new URL(req.url, "http://localhost");
 
-  // Health check
   if (reqUrl.pathname === "/health") {
     const landingClientId = reqUrl.searchParams.get("clientId");
     if (landingClientId) {
@@ -769,23 +633,12 @@ const handleRequest = async (req, res) => {
       locationSource: currentState.locationSource ?? "none",
       watchdogRunning: sessionWatchdog !== null,
       watchdogLastProbe: lastProbe,
-      // What the official feed says is on air, and why. This is the answer the
-      // watchdog and the idle supervisor act on, so it is the first thing to
-      // look at when the proxy is in the wrong mode.
       feedSession: getFeedLiveness(),
-      // Seconds since any source last produced a frame. Climbing past 300 in a
-      // live mode is what the idle supervisor acts on.
       lastDataAgeSec: Math.round((Date.now() - lastBroadcastAt) / 1000),
-      // SSE delivery health — `skipped` climbing means clients cannot keep up
-      // with the stream, `maxPendingKB` is the worst socket's current backlog.
       delivery: { ...delivery, maxPendingKB: maxPendingKB() },
-      // How deep a viewer can set their broadcast delay, and how much of that
-      // window is actually stored right now.
       streamDelay: streamBuffer.stats(),
       archive: sections.archive,
       radioTranscription: sections.transcription,
-      // How the feed token is obtained and until when it is good. Never the
-      // token itself.
       f1Auth: f1AuthStatus(),
     };
     const replaySession = replaySessionInfo();
@@ -794,8 +647,6 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // What the browser polls: mode, viewers, the demo's session. Built from
-  // memory only — no SQLite — so it costs nothing however many ask.
   if (reqUrl.pathname === "/status") {
     const landingClientId = reqUrl.searchParams.get("clientId");
     if (landingClientId) landingViewers.set(landingClientId, Date.now());
@@ -816,14 +667,11 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // SSE endpoint
   if (reqUrl.pathname === "/api/sse") {
     const clientId =
       reqUrl.searchParams.get("clientId") ||
       `anon-${Date.now()}-${Math.random()}`;
 
-    // How far behind live this viewer wants to be, in ms. The waiting happens
-    // in their browser; what the delay changes here is only where they start.
     const requested = Number(reqUrl.searchParams.get("delay"));
     const delayMs = Number.isFinite(requested)
       ? Math.min(Math.max(requested, 0), MAX_DELAY_MS)
@@ -836,17 +684,10 @@ const handleRequest = async (req, res) => {
       "X-Accel-Buffering": "no",
     });
 
-    // Nagle would hold small frames back waiting for more bytes; for a stream
-    // whose whole point is latency, send them as they are produced.
+    // Disable Nagle: small frames go out as they are produced.
     res.socket?.setNoDelay(true);
 
-    // The snapshot carries every key, so the first lean update can legitimately
-    // omit the occasional ones.
-    //
-    // A delayed viewer gets a snapshot from before their delay plus every
-    // frame since, and sorts out the timing themselves. Nothing can interleave
-    // between the backlog and the registration below — there is no await here,
-    // so the flush timer cannot run in between and drop a frame on the floor.
+    // No await between the backlog and the registration, so the flush timer can't drop a frame in between.
     const backlog =
       delayMs > 0 ? streamBuffer.backlogFor(delayMs) : null;
     if (backlog) {
@@ -867,7 +708,6 @@ const handleRequest = async (req, res) => {
       sseClients.set(clientId, connections);
     }
     connections.add(res);
-    // After registering, so the count includes this viewer.
     res.write(statusFrame(JSON.stringify(proxyStatus())));
     console.log(
       `[proxy-sse] Client connected (${clientId}, ${connections.size} conn). Unique viewers: ${sseClients.size}`,
@@ -895,14 +735,10 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // Circuit outline fallback for circuits api.multiviewer.app doesn't know
-  // (built from a real GPS lap — see circuit-map.js). 404 until buildable.
   const circuitMatch = reqUrl.pathname.match(/^\/api\/circuit\/(\d+)$/);
   if (req.method === "GET" && circuitMatch) {
     const data = await getCircuitMap(circuitMatch[1], currentState.session);
     if (data) {
-      // Tiny and served from memory; don't let browsers pin a stale
-      // rotation/outline after a deploy.
       res.writeHead(200, {
         "Content-Type": "application/json",
         "Cache-Control": "no-cache",
@@ -918,14 +754,12 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // State endpoint (debugging)
   if (reqUrl.pathname === "/api/state") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(currentState));
     return;
   }
 
-  // Dev replay scrubber — only available outside production
   if (
     (reqUrl.pathname === "/replay/status" ||
       reqUrl.pathname === "/replay/seek") &&
@@ -936,7 +770,6 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // Dev replay scrubber — current position + total duration
   if (req.method === "GET" && reqUrl.pathname === "/replay/status") {
     const status = getReplayStatus();
     res.writeHead(status ? 200 : 404, { "Content-Type": "application/json" });
@@ -944,7 +777,6 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // Dev replay scrubber — seek to a target offset (ms from session start)
   if (req.method === "POST" && reqUrl.pathname === "/replay/seek") {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
@@ -967,9 +799,6 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // Raw SignalR debug — last 20 messages per topic (TimingData filtered to key fields)
-  // Debug endpoints: development only. Prod would hand anyone 20 raw feed
-  // messages per topic.
   if (
     reqUrl.pathname.startsWith("/api/debug/") &&
     process.env.NODE_ENV === "production"
@@ -985,7 +814,6 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // Retirement debug — current retired state per driver and its source
   if (reqUrl.pathname === "/api/debug/retired") {
     const retired = {};
     if (currentState.timing) {
@@ -1009,22 +837,12 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  // Viewers count endpoint
   if (reqUrl.pathname === "/api/viewers") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ viewers: sseClients.size }));
     return;
   }
 
-  // OpenF1 read-through proxy — forwards whitelisted GET endpoints to OpenF1's
-  // FREE REST tier (anonymous). Used by the landing (sessions) and the
-  // standings page (championship, etc.).
-  //
-  // Responses are cached per path+query: fresh for OPENF1_FRESH_MS, and the last
-  // good body is served as STALE when OpenF1 answers 5xx or times out. Without
-  // it the landing printed "Calendario no disponible" every time api.openf1.org
-  // had a wobble, and during a live session it answers 401 for its whole REST
-  // API (see the /api/state fallback in useNextF1Session).
   const OPENF1_PASSTHROUGH = [
     "/api/sessions",
     "/api/championship_drivers",
@@ -1089,15 +907,11 @@ const handleRequest = async (req, res) => {
   res.end(JSON.stringify({ error: "Not found" }));
 };
 
-// `handleRequest` is async, and a raw http server does nothing with the
-// promise it returns — an unhandled rejection in any route would terminate the
-// whole proxy and drop every SSE client. Catching here keeps one bad request
-// from taking the stream down with it.
+// An unhandled rejection in any route would terminate the proxy and drop every SSE client.
 const server = http.createServer((req, res) => {
   handleRequest(req, res).catch((err) => {
     console.error(`[proxy] Unhandled error on ${req.method} ${req.url}:`, err);
     if (res.headersSent) {
-      // Too late to change the status; just stop the dangling response.
       res.end();
       return;
     }
@@ -1106,14 +920,10 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// Last line of defence. A stray rejection somewhere in the SignalR/replay
-// plumbing is not a reason to disconnect every viewer, and the container's
-// restart policy would only paper over it — so log loudly and keep serving.
 process.on("unhandledRejection", (reason) => {
   console.error("[proxy] Unhandled rejection:", reason);
 });
 
-// Graceful shutdown
 function shutdown(signal) {
   console.log(`[proxy] ${signal} received — shutting down`);
   stopSessionWatchdog();
@@ -1125,7 +935,6 @@ function shutdown(signal) {
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
-// Start server
 server.listen(PORT, async () => {
   const env =
     process.env.NODE_ENV === "production" ? "production" : "development";
@@ -1141,9 +950,6 @@ server.listen(PORT, async () => {
     );
   }
 
-  // Sessions recorded before the snapshot was kept get one, so they can be
-  // replayed. In the background: it may ask OpenF1 for a driver list, and the
-  // demo switches over by itself once a recording becomes usable.
   backfillRecordingSnapshots()
     .then(switchToNewerRecording)
     .catch((err) => console.warn(`[proxy] Recording backfill failed: ${err.message}`));
@@ -1152,9 +958,8 @@ server.listen(PORT, async () => {
     console.log("[proxy] Override: replay...");
     startReplaySupervised();
   } else if (hasF1Credentials()) {
-    // Connect without asking whether anything is on air: the feed reports
-    // what it is serving, and the idle supervisor drops to replay within a
-    // minute when that session is over.
+    // Connect without asking: the feed reports what it serves, and the idle supervisor drops to replay
+    // within a minute if that session is over.
     console.log("[proxy] F1 credentials present — starting SignalR live source");
     startSignalR(broadcastSSE, currentState);
   } else {

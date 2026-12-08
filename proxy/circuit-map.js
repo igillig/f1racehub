@@ -1,17 +1,5 @@
-/**
- * Circuit outline fallback — builds a track map from real car GPS when the
- * frontend's outline provider (api.multiviewer.app) doesn't know the circuit
- * (new venues: Madring/circuit_key 153 in 2026).
- *
- * Source: one clean, completed lap of the fastest driver so far. Location
- * samples come from the SQLite archive when the session is archived, else from
- * OpenF1's free REST (which answers 401 while a session is live, so a new
- * circuit only gets an outline once its first session is archived or over).
- * The result is shaped like multiviewer's response so
- * TrackMap.tsx consumes it unchanged (x[], y[], rotation, corners), and is
- * cached on disk next to the SQLite DB so it survives restarts.
- */
-
+// Builds a circuit outline from a real GPS lap when api.multiviewer.app doesn't know the circuit.
+// Same shape as multiviewer's response, cached on disk.
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -24,23 +12,18 @@ const DATA_DIR = path.dirname(
 );
 const CIRCUITS_DIR = path.join(DATA_DIR, "circuits");
 
-// Minimum GPS samples for a usable outline (a lap at ~3.7 Hz is 250-400)
 const MIN_POINTS = 150;
-// A lap must close on itself: start/end distance as fraction of bbox diagonal
 const MAX_CLOSURE_RATIO = 0.08;
-// After a failed build (no completed laps yet, REST locked) retry after this
 const NEGATIVE_CACHE_MS = 60 * 1000;
 
-// Raw GPS comes out roughly north-up; multiviewer picks a per-circuit rotation
-// so the map matches the official layout. Degrees, applied on top of
-// TrackMap's ROTATION_FIX: 270 = quarter turn clockwise on screen.
+// Raw GPS comes out roughly north-up; degrees on top of TrackMap's ROTATION_FIX.
 const ROTATION_BY_CIRCUIT = {
-  153: 270, // Madring (Madrid)
+  153: 270,
 };
 
-const memCache = new Map(); // circuitKey -> map data
-const inFlight = new Map(); // circuitKey -> Promise
-const lastFailure = new Map(); // circuitKey -> epoch ms
+const memCache = new Map();
+const inFlight = new Map();
+const lastFailure = new Map();
 
 function cachePath(circuitKey) {
   return path.join(CIRCUITS_DIR, `${circuitKey}.json`);
@@ -52,7 +35,6 @@ function loadFromDisk(circuitKey) {
     const data = JSON.parse(raw);
     if (Array.isArray(data.x) && data.x.length >= MIN_POINTS) return data;
   } catch {
-    // no cache
   }
   return null;
 }
@@ -66,8 +48,6 @@ function saveToDisk(circuitKey, data) {
   }
 }
 
-// Candidate laps: completed, timed, not an out-lap; fastest first. Fast laps
-// are the cleanest racing line and never wander through the pit lane.
 function pickCandidateLaps(laps) {
   const now = Date.now();
   return laps
@@ -82,8 +62,6 @@ function pickCandidateLaps(laps) {
     .slice(0, 6);
 }
 
-// Turn raw location rows into an ordered outline, or null if they don't
-// describe a closed loop (partial coverage, pit lane, GPS dropout).
 function buildOutline(rows) {
   const pts = rows
     .filter((r) => Number.isFinite(r.x) && Number.isFinite(r.y) && (r.x !== 0 || r.y !== 0))
@@ -94,7 +72,7 @@ function buildOutline(rows) {
   const y = [];
   for (const p of pts) {
     const n = x.length;
-    if (n > 0 && x[n - 1] === p.x && y[n - 1] === p.y) continue; // stationary
+    if (n > 0 && x[n - 1] === p.x && y[n - 1] === p.y) continue;
     x.push(p.x);
     y.push(p.y);
   }
@@ -166,8 +144,6 @@ async function build(circuitKey, session) {
     console.log(
       `[circuit-map] Circuit ${circuitKey} (${session.circuit_short_name}) built from lap ${lap.lap_number} of #${lap.driver_number}, ${outline.x.length} points`,
     );
-    // rotation 0 + TrackMap's ROTATION_FIX flips y so north stays up, like
-    // the multiviewer maps (same coordinate system as the F1 position feed).
     return {
       ...outline,
       rotation: 0,
@@ -184,17 +160,11 @@ async function build(circuitKey, session) {
   return null;
 }
 
-// Rotation overrides are applied at serve time so tweaking the table doesn't
-// require regenerating cached outlines.
 function withRotation(key, data) {
   const rotation = ROTATION_BY_CIRCUIT[key];
   return rotation === undefined ? data : { ...data, rotation };
 }
 
-/**
- * Outline for a circuit, or null if it can't be built yet (no completed lap,
- * REST unavailable). `session` is the current proxy state's session object.
- */
 export async function getCircuitMap(circuitKey, session) {
   const key = String(circuitKey);
   if (memCache.has(key)) return withRotation(key, memCache.get(key));

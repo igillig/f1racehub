@@ -12,8 +12,6 @@ const MP_OPTIONS = [
 ];
 
 interface SupportModalProps {
-  // Custom trigger (e.g. a prominent landing button). Defaults to the footer
-  // text link.
   renderTrigger?: (open: () => void) => ReactNode;
 }
 
@@ -27,9 +25,6 @@ export default function SupportModal({ renderTrigger }: SupportModalProps) {
       {renderTrigger ? (
         renderTrigger(() => setOpen(true))
       ) : (
-        // A tinted pill rather than a bare word: it is the one action in the
-        // footer we want noticed, but it sits under a live dashboard, so no
-        // looping animation competing with the timing board.
         <button
           onClick={() => setOpen(true)}
           className="group inline-flex items-center gap-1 rounded-full border border-pink-500/40 bg-pink-500/15 px-2.5 py-0.5 text-xs font-bold text-pink-300 transition-colors hover:border-pink-400/70 hover:bg-pink-500/25 hover:text-pink-200 hover:shadow-[0_0_12px_rgba(236,72,153,0.35)]"

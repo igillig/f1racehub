@@ -38,8 +38,6 @@ interface MapData {
     angle: number;
     trackPosition: { x: number; y: number };
   }[];
-  // "openf1-gps" when the proxy generated the outline from a real lap
-  // (circuit missing from multiviewer) — shown to the user as a caveat.
   source?: string;
 }
 
@@ -52,11 +50,6 @@ interface TrackMapProps {
   qualifyingPart?: number;
   hoveredDriverNumber?: string | null;
   weather?: WeatherData;
-  /**
-   * Increments when the data stream (re)connects. A reconnect serves a fresh
-   * snapshot, so the GPS playback buffer has to be reset here too — otherwise
-   * it keeps playing the pre-reconnect positions against the rewound stream.
-   */
   streamEpoch?: number;
 }
 
@@ -67,70 +60,32 @@ interface TargetPosition {
   targetIndex: number;
   inPit: boolean;
   hasFix: boolean;
-  // Raw GPS fix this target came from (absent for mini-sector/estimate
-  // targets). A change in x/y marks a new sample for the playback buffer.
   gps?: { x: number; y: number; t?: number };
-  // Every fix from this update, already projected onto the track. Present when
-  // the proxy delivered its queue; falls back to the single `gps` sample when
-  // the source doesn't queue (replay) or nothing new arrived.
   fixes?: { t: number; idx: number }[];
 }
 
-// GPS playback runs this far behind the newest fix, on the DATA's clock (the
-// timestamp each fix carries), never on arrival time. Arrival is useless for
-// timing: the feed delivers ~2 Hz fixes in bursts — two 100 ms apart, then ~900 ms
-// of silence — so a speed derived from arrival gaps came out several times too
-// high and the extrapolation below would fire a car around the circuit.
+// GPS plays back on the data's own timestamps, never arrival time: fixes come in bursts,
+// and arrival-based speeds came out several times too high.
 const GPS_RENDER_DELAY_MS = 750;
-// If the buffer runs dry (fix gap longer than the delay), keep rolling at the
-// last measured speed for at most this long before holding.
 const GPS_MAX_EXTRAPOLATION_MS = 1500;
-// Hard ceiling on extrapolated speed, in track indices per ms, as a multiple of
-// the car's own recent average. A safety net: even on the data clock, one odd
-// pair of samples should never launch a car down the track.
 const GPS_MAX_SPEED_FACTOR = 2;
-// Drop buffered samples older than this
 const GPS_BUFFER_MAX_AGE_MS = 5000;
-// Gap between the playback head and the newest fix beyond which we stop easing
-// and just snap — a feed restart, a seek, or the first fix of a session.
 const GPS_HEAD_SNAP_MS = 4000;
-// The head converges on its target by running slightly fast or slow, never by
-// being moved: a position correction lurches the clock every time a fix lands
-// (the target only advances in ~250 ms steps), and a lurching clock is the
-// accelerate-and-brake this is meant to remove. An error of GPS_HEAD_TRIM_SCALE
-// ms buys the full trim, so 250 ms of drift is corrected at 5% — invisible, and
-// gone within a few seconds.
+// The head converges by running slightly fast or slow, never by jumping: a jump makes cars lurch.
 const GPS_HEAD_MAX_TRIM = 0.05;
 const GPS_HEAD_TRIM_SCALE = 5000;
 
 interface GpsSample {
-  t: number; // the fix's own timestamp (epoch ms), NOT arrival time
-  idx: number; // fractional track index
+  t: number;
+  idx: number;
 }
 
-// Same resolution as useF1DataSSE: direct proxy URL if baked in, else the
-// same-origin Next.js rewrite.
 const PROXY_URL = process.env.NEXT_PUBLIC_PROXY_URL || "/api/proxy";
-// New circuits missing from multiviewer get an outline built by the proxy from
-// a real GPS lap — it needs a completed lap first, so poll until it appears.
 const PROXY_MAP_RETRY_MS = 30_000;
 
-// Helper functions
 const rad = (deg: number) => deg * (Math.PI / 180);
 
-/**
- * Ground point to screen, for the isometric view.
- *
- * Spin turns the circuit on the ground, tilt lays the ground away from the
- * viewer by squashing the depth axis. There is no height term because there is
- * no elevation in the data: multiviewer ships two arrays of x/y, and so does
- * the outline the proxy builds from GPS. A real 3D scene would be this same
- * flat plane tilted in space.
- *
- * Applied to the points rather than as a transform on the SVG, so text, car
- * markers and stroke widths stay in screen space — upright labels and an even
- * line weight.
- */
+// Isometric projection applied to points, not as an SVG transform, so labels and stroke widths stay in screen space.
 const isoProject = (
   x: number,
   y: number,
@@ -149,29 +104,12 @@ const isoProject = (
   };
 };
 
-/**
- * Asphalt in the isometric view.
- *
- * The slab's flank is a darkened copy of the track, and the map panel sits on
- * a near-black background — a dark edge under an already near-black ribbon
- * reads as nothing at all. Lifting the asphalt here gives the flank somewhere
- * to go without touching the panel's own colour. The top-down view keeps the
- * original zinc, where there is no flank to separate from.
- */
 const ISO_EDGE = "#53535e";
 const ISO_EDGE_RGB: [number, number, number] = [83, 83, 94];
 const ISO_SURFACE = "#3a3a44";
 const CASING_EDGE = "#8F8E8E";
 const CASING_SURFACE = "#4C4C50";
-/** #ffb900, the yellow the map has always painted flagged sectors with. */
 const YELLOW_FLAG_RGB: readonly [number, number, number] = [255, 185, 0];
-/**
- * And the panel lifts off the near-black page, so the cast shadow has
- * something to darken. Only in the isometric view — "Cenital" is meant to be
- * the map exactly as it was.
- *
- * 0 is the page's own colour, so no lift at all; 100 a light slate.
- */
 const BACKDROP_FROM: readonly [number, number, number] = [9, 9, 11];
 const BACKDROP_TO: readonly [number, number, number] = [45, 49, 62];
 
@@ -182,15 +120,6 @@ const backdropColour = (level: number) => {
   return `rgb(${channel(0)}, ${channel(1)}, ${channel(2)})`;
 };
 
-/**
- * 2/2 twill carbon, after the reference the user picked: every tow floats over
- * two cells, so the weave reads as short bricks — lighter horizontal ones and
- * darker vertical ones — stepping diagonally. Each float is drawn as one
- * merged rectangle with a 1px dark seam around it, and carries 1px fibre lines
- * along its own direction for the fine grain of the real thing.
- *
- * All coordinates are whole CSS px: fractional ones smeared at non-integer DPR.
- */
 const CARBON_CELL = 6;
 const CARBON_TILE_PX = CARBON_CELL * 4;
 
@@ -198,12 +127,8 @@ const carbonFloats = (): string[] => {
   const S = CARBON_CELL;
   const T = CARBON_TILE_PX;
   const out: string[] = [];
-  // Drawn at every wrap offset so floats that cross the tile edge continue
-  // seamlessly on the other side; the SVG viewport clips the rest.
   const wraps = [-T, 0, T];
   for (let i = 0; i < 4; i++) {
-    // Row i: horizontal float starting at column i.
-    // Column i: vertical float starting at row (i + 1) % 4.
     const hx = i * S;
     const hy = i * S;
     const vx = i * S;
@@ -225,14 +150,12 @@ const carbonFloats = (): string[] => {
 const CARBON_TILE = [
   `<svg xmlns="http://www.w3.org/2000/svg" width="${CARBON_TILE_PX}" height="${CARBON_TILE_PX}" shape-rendering="crispEdges">`,
   "<defs>",
-  // Tow shading across its width: dark edges, lit middle.
   '<linearGradient id="h" x1="0" y1="0" x2="0" y2="1">',
   '<stop offset="0" stop-color="#1a1a1d"/><stop offset=".45" stop-color="#2a2a2e"/>',
   '<stop offset="1" stop-color="#161619"/></linearGradient>',
   '<linearGradient id="v" x1="0" y1="0" x2="1" y2="0">',
   '<stop offset="0" stop-color="#0f0f11"/><stop offset=".5" stop-color="#18181b"/>',
   '<stop offset="1" stop-color="#0e0e10"/></linearGradient>',
-  // Fibre grain: a faint 1px line every 2px, along the tow.
   '<pattern id="fh" width="2" height="2" patternUnits="userSpaceOnUse">',
   '<rect width="2" height="1" fill="#fff" fill-opacity=".035"/></pattern>',
   '<pattern id="fv" width="2" height="2" patternUnits="userSpaceOnUse">',
@@ -244,10 +167,7 @@ const CARBON_TILE = [
 ].join("");
 
 const SPORT_LAYERS = [
-  // Soft vignette, so the edges fall away and the track sits in light.
   "radial-gradient(ellipse 100% 90% at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.4) 100%)",
-  // Satin sheen across the whole panel (from the user's first carbon SVG):
-  // lit top-left, a second soft reflection past the middle, dark bottom-right.
   "linear-gradient(135deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0) 45%, rgba(255,255,255,0.05) 70%, rgba(0,0,0,0.35) 100%)",
   `url("data:image/svg+xml,${encodeURIComponent(CARBON_TILE)}")`,
 ].join(", ");
@@ -256,12 +176,6 @@ const SPORT_SIZES = `100% 100%, 100% 100%, ${CARBON_TILE_PX}px ${CARBON_TILE_PX}
 const SPORT_POSITIONS = "0 0, 0 0, 0 0";
 const SPORT_REPEAT = "no-repeat, no-repeat, repeat";
 
-/**
- * The isometric view lifts the panel off near-black so the flank and the cast
- * shadow have something to darken against; the top-down view has neither, and
- * its backdrop slider is hidden, so the sport backdrop there is laid straight
- * onto the page colour instead of onto a slider value nobody can see.
- */
 const backdropStyle = (view: MapView): CSSProperties | undefined => {
   const sport = view.texture === "sport";
   if (!view.iso && !sport) return undefined;
@@ -306,9 +220,6 @@ export default function TrackMap({
   const { t } = useLanguage();
   const { view, update: updateView, reset: resetView } = useMapView();
 
-  // Every world coordinate in this component goes through here: the track
-  // polyline, the corner markers and the GPS fixes. Keeping it in one place is
-  // what makes the car positions land on the track in either view.
   const toScreen = useCallback(
     (x: number, y: number, a: number, px: number, py: number) => {
       const flat = rotate(x, y, a, px, py);
@@ -320,21 +231,18 @@ export default function TrackMap({
   const [mapData, setMapData] = useState<MapData | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // True when at least one driver has real GPS coordinates (SignalR Position.z)
   const hasGpsData = useMemo(
     () => drivers.some((d) => d.trackX != null && d.trackX !== 0 && d.trackY != null && d.trackY !== 0),
     [drivers],
   );
   const showGpsFallbackBanner = isSessionActive && !hasGpsData;
   const isGeneratedOutline = mapData?.source === "openf1-gps";
-  // One caveat strip above the map; both notices share it when they coincide
   const mapNotices = [
     ...(showGpsFallbackBanner ? [t("map.gpsFallback")] : []),
     ...(isGeneratedOutline ? [t("map.generatedOutline")] : []),
   ];
 
   useEffect(() => {
-    // Don't attempt fetch until we have a real circuit key
     if (!circuitKey) {
       setMapData(null);
       setLoading(false);
@@ -345,8 +253,6 @@ export default function TrackMap({
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const fetchMap = async () => {
-      // Try years from current down to 2024 — circuit layouts are stable
-      // across seasons so an older year is always a valid fallback.
       const currentYear = new Date().getFullYear();
       let data: MapData | null = null;
       for (let year = currentYear; year >= 2024; year--) {
@@ -359,18 +265,14 @@ export default function TrackMap({
             break;
           }
         } catch {
-          // Network error on this year — try the next
         }
       }
 
-      // Fallback: outline generated by the proxy from live GPS data
-      // (circuits multiviewer doesn't know yet, e.g. Madring 2026).
       if (!data) {
         try {
           const response = await fetch(`${PROXY_URL}/api/circuit/${circuitKey}`);
           if (response.ok) data = await response.json();
         } catch {
-          // Proxy unreachable — handled by the retry below
         }
       }
 
@@ -384,7 +286,6 @@ export default function TrackMap({
       setLoading(false);
     };
 
-    // Clear animated positions when circuit changes to force recalculation
     animatedPositionsRef.current.clear();
     gpsBufferRef.current.clear();
     gpsHeadRef.current = null;
@@ -398,9 +299,6 @@ export default function TrackMap({
     };
   }, [circuitKey]);
 
-  // Clear animated positions when session changes (Q1→Q2→Q3 or session restart)
-  // or when the stream reconnects (a fresh snapshot rewinds the data, so the
-  // GPS playback clock must restart from it rather than keep the live state).
   useEffect(() => {
     animatedPositionsRef.current.clear();
     gpsBufferRef.current.clear();
@@ -469,8 +367,6 @@ export default function TrackMap({
       };
     }, [mapData, toScreen]);
 
-  // Get mini sector boundaries from mapData
-  // miniSectorsIndexes tells us where each mini sector ends in the track points array
   const miniSectorBoundaries = useMemo(() => {
     if (!points || points.length === 0 || !mapData?.miniSectorsIndexes)
       return null;
@@ -478,16 +374,12 @@ export default function TrackMap({
     const indexes = mapData.miniSectorsIndexes;
     const boundaries: { start: number; end: number }[] = [];
 
-    // Each index in miniSectorsIndexes is the END of that mini sector
-    // Mini sector 1 goes from 0 to indexes[0]
-    // Mini sector 2 goes from indexes[0] to indexes[1], etc.
     for (let i = 0; i < indexes.length; i++) {
       const start = i === 0 ? 0 : indexes[i - 1];
       const end = indexes[i];
       boundaries.push({ start, end });
     }
 
-    // Last mini sector wraps around to start
     if (indexes.length > 0) {
       boundaries.push({
         start: indexes[indexes.length - 1],
@@ -498,15 +390,10 @@ export default function TrackMap({
     return boundaries;
   }, [points, mapData]);
 
-  // Fallback sector boundaries computed from marshalSectors arc lengths.
-  // Every circuit from multiviewer has marshalSectors even when miniSectorsIndexes
-  // is absent (e.g. Spielberg). Each sector's `length` is the cumulative arc
-  // distance from points[0] to the marshal post, so we can binary-search for the
-  // nearest point index and slice the track array per sector.
+  // Some circuits have marshalSectors but no miniSectorsIndexes: derive sector spans from arc length.
   const marshalSectorBoundaries = useMemo(() => {
     if (!points || points.length === 0 || !mapData?.marshalSectors?.length)
       return null;
-    // Cumulative arc lengths along the track points
     const cumLen: number[] = new Array(points.length);
     cumLen[0] = 0;
     for (let i = 1; i < points.length; i++) {
@@ -524,9 +411,7 @@ export default function TrackMap({
       }
       return lo;
     };
-    // Sort by arc length so adjacent entries give us the sector span.
-    // Each marshal post marks the ENTRY of the sector it guards: drivers see
-    // the flag AT the post and the hazard lies AHEAD (from this post to the next).
+    // Each marshal post guards the stretch from it to the next one.
     const sorted = [...mapData.marshalSectors].sort((a, b) => a.length - b.length);
     const totalArcLen = cumLen[points.length - 1];
     const map = new Map<number, { start: number; end: number }>();
@@ -542,22 +427,16 @@ export default function TrackMap({
     return map;
   }, [points, mapData]);
 
-  // Check track status flags
   const isRedFlag = trackStatus?.status === 5;
   const isYellowFlag = trackStatus?.status === 2;
   const isGreenFlag = trackStatus?.status === 1;
 
-  // Detect yellow flag sectors from race control messages.
-  // Uses flag-transition logic (YELLOW → add, CLEAR/GREEN → remove) so it works
-  // correctly in both live mode and replay (where message timestamps are historical
-  // and a time-based window would incorrectly discard all messages).
+  // Flag transitions (YELLOW adds, CLEAR/GREEN removes), not a time window: replay timestamps are historical.
   const yellowFlagSectors = useMemo(() => {
-    // If green flag is active, no yellow sectors should show
     if (isGreenFlag) return new Set<number>();
 
     const sectors = new Set<number>();
 
-    // Sort messages by time (oldest first) to replay transitions in order
     const sortedMessages = [...raceControlMessages].sort(
       (a, b) => new Date(a.utc).getTime() - new Date(b.utc).getTime(),
     );
@@ -565,12 +444,10 @@ export default function TrackMap({
     sortedMessages.forEach((msg) => {
       const isYellow = msg.flag === "YELLOW" || msg.flag === "DOUBLE YELLOW";
 
-      // Check if it's a yellow flag message with sector info
       if (isYellow && msg.sector) {
         sectors.add(msg.sector);
       }
 
-      // Also parse sector from message text (e.g. "YELLOW IN TRACK SECTOR 15")
       if (isYellow && msg.message) {
         const sectorMatch =
           msg.message.match(/YELLOW.*SECTOR\s*(\d+)/i) ||
@@ -580,12 +457,10 @@ export default function TrackMap({
         }
       }
 
-      // Clear sector when an explicit CLEAR/GREEN comes for that sector
       if ((msg.flag === "CLEAR" || msg.flag === "GREEN") && msg.sector) {
         sectors.delete(msg.sector);
       }
 
-      // Clear all sectors on a full green / track clear message
       if (
         msg.flag === "GREEN" ||
         msg.message?.includes("GREEN LIGHT") ||
@@ -599,15 +474,12 @@ export default function TrackMap({
     return sectors;
   }, [raceControlMessages, isGreenFlag]);
 
-  // Animation state - store current position and velocity for smooth movement
   const animatedPositionsRef = useRef<
     Map<string, { currentIndex: number; inPit: boolean; velocity: number }>
   >(new Map());
   const animationFrameRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number>(performance.now());
-  // Playback head, in the GPS data clock (epoch ms). Null until the first fix.
   const gpsHeadRef = useRef<number | null>(null);
-  // Per-driver GPS playback buffer (see GPS_RENDER_DELAY_MS)
   const gpsBufferRef = useRef<
     Map<string, { samples: GpsSample[]; lastX: number; lastY: number }>
   >(new Map());
@@ -616,7 +488,6 @@ export default function TrackMap({
   >(new Map());
   const [failedPhotos, setFailedPhotos] = useState<Set<string>>(new Set());
 
-  // Calculate target positions based on driver data (this is the "goal" for animation)
   const targetPositions = useMemo(() => {
     if (!points || points.length === 0 || !bounds)
       return new Map<string, TargetPosition>();
@@ -637,7 +508,6 @@ export default function TrackMap({
         (!driver.trackX && !driver.trackY) ||
         (driver.trackX === 0 && driver.trackY === 0);
 
-      // Trust SignalR exclusively — no heuristics
       if (driver.inPit || driver.retired) {
         const trackIdx = Math.floor(
           (pitIndex / pitDriverCount) * pitLaneEndIndex,
@@ -651,11 +521,8 @@ export default function TrackMap({
         return;
       }
 
-      // Primary: GPS coordinates (SignalR Position.z live, OpenF1 location in replay)
       if (!hasNoLocationData) {
-        // Project a raw GPS coordinate onto the track polyline, returning a
-        // fractional index — snapping to whole points (~15m apart) turns a
-        // smooth feed into visible steps.
+        // Fractional index: snapping to whole points (~15 m apart) turns smooth motion into steps.
         const project = (gx: number, gy: number) => {
           const rotated = toScreen(gx, gy, rotation, centerX, centerY);
           let minDist = Infinity;
@@ -698,10 +565,6 @@ export default function TrackMap({
           inPit: false,
           hasFix: true,
           gps: { x: driver.trackX!, y: driver.trackY!, t: driver.trackT },
-          // Every fix delivered in this update, so the playback buffer gets the
-          // whole ~3.7 Hz stream instead of whichever single fix survived the
-          // proxy's flush window. Without these the buffer had ~800 ms holes
-          // and cars moved in stop-and-go.
           fixes: driver.trackFixes?.length
             ? driver.trackFixes.map((f) => ({
                 t: f.t,
@@ -712,7 +575,6 @@ export default function TrackMap({
         return;
       }
 
-      // Fallback 1: mini-sectors from SignalR with circuit boundary data (~4s granularity)
       if (
         driver.miniSectors &&
         driver.miniSectors.length > 0 &&
@@ -735,9 +597,6 @@ export default function TrackMap({
         }
       }
 
-      // Fallback 2: trackProgress from live segment fraction (no miniSectorsIndexes needed)
-      // This uses how far through the current lap the car is, updated each time SignalR
-      // sends a new segment status (~2-4s). Better than pure position order.
       if ((driver.trackProgress ?? 0) > 0) {
         targets.set(driver.driverNumber, {
           targetIndex: Math.floor((driver.trackProgress ?? 0) * totalPoints),
@@ -747,9 +606,6 @@ export default function TrackMap({
         return;
       }
 
-      // Fallback 3: position order — no real data available.
-      // hasFix=false tells the animation loop to keep drifting at base speed so
-      // cars don't freeze on screen when we have no live position information.
       const pos = driver.position || 99;
       const progress = 1 - (pos - 1) / Math.max(drivers.length, 1);
       targets.set(driver.driverNumber, {
@@ -762,7 +618,6 @@ export default function TrackMap({
     return targets;
   }, [drivers, points, bounds, mapData, rotation, centerX, centerY, toScreen]);
 
-  // Helper to interpolate between two track points
   const getInterpolatedPoint = useCallback(
     (index: number) => {
       if (!points || points.length === 0) return { x: 0, y: 0 };
@@ -785,9 +640,6 @@ export default function TrackMap({
     [points],
   );
 
-  // Feed a GPS target into the driver's buffer and return the fractional
-  // track index to draw at (now - GPS_RENDER_DELAY_MS), or null if there is
-  // nothing to play yet.
   const playGpsBuffer = useCallback(
     (driverNumber: string, target: TargetPosition, renderTime: number) => {
       if (!points || !target.gps) return null;
@@ -798,12 +650,7 @@ export default function TrackMap({
         gpsBufferRef.current.set(driverNumber, buf);
       }
 
-      // Ingest whatever this update brought. Only samples strictly newer than
-      // the buffer's newest are taken, which also makes this idempotent — the
-      // animation loop calls it every frame with the same target until the next
-      // SSE update replaces it. A fix with no timestamp has nothing to be
-      // played back against, so it is dropped rather than poison the clock;
-      // an empty buffer falls through to the estimate path.
+      // Only samples newer than the buffer's newest, which makes this idempotent across frames.
       const incoming =
         target.fixes ??
         (target.gps.x !== buf.lastX || target.gps.y !== buf.lastY
@@ -833,8 +680,7 @@ export default function TrackMap({
       const samples = buf.samples;
       if (samples.length === 0) return null;
 
-      // Forward-only distance between two indices; a step backwards is GPS
-      // noise, not a reversal, so it plays as a hold.
+      // A step backwards is GPS noise, not a reversal: it plays as a hold.
       const forward = (from: number, to: number) => {
         const d = (to - from + totalPoints) % totalPoints;
         return d > totalPoints / 2 ? 0 : d;
@@ -851,16 +697,12 @@ export default function TrackMap({
         }
       }
 
-      // Buffer starved: extrapolate briefly at the last measured speed
       const last = samples[samples.length - 1];
       const prev = samples.length > 1 ? samples[samples.length - 2] : null;
       const overrun = Math.min(renderTime - last.t, GPS_MAX_EXTRAPOLATION_MS);
       if (!prev || last.t - prev.t <= 0) return last.idx;
-      let speed = forward(prev.idx, last.idx) / (last.t - prev.t); // idx per ms
+      let speed = forward(prev.idx, last.idx) / (last.t - prev.t);
 
-      // Never extrapolate much faster than the car has actually been going
-      // across the whole buffer. On the data clock the last-pair speed is
-      // already sane; this only guards against a freak pair.
       const span = last.t - samples[0].t;
       if (samples.length > 2 && span > 0) {
         let travelled = 0;
@@ -878,7 +720,6 @@ export default function TrackMap({
     [points],
   );
 
-  // Animation loop for smooth movement along track points
   const animate = useCallback(() => {
     if (!points || points.length === 0) {
       animationFrameRef.current = requestAnimationFrame(animate);
@@ -886,13 +727,9 @@ export default function TrackMap({
     }
 
     const now = performance.now();
-    const deltaTime = Math.min((now - lastFrameTimeRef.current) / 1000, 0.1); // seconds, capped at 100ms
+    const deltaTime = Math.min((now - lastFrameTimeRef.current) / 1000, 0.1);
     lastFrameTimeRef.current = now;
 
-    // Advance the GPS playback head. It lives on the data's clock and moves
-    // with wall time, easing toward (newest fix - render delay). Driving every
-    // car off one shared head keeps them consistent with each other, and the
-    // easing absorbs the burstiness of the feed without any visible jump.
     let newestFix = 0;
     gpsBufferRef.current.forEach((buf) => {
       const newest = buf.samples[buf.samples.length - 1];
@@ -901,11 +738,10 @@ export default function TrackMap({
     if (newestFix > 0) {
       const aim = newestFix - GPS_RENDER_DELAY_MS;
       const head = gpsHeadRef.current;
-      // First fix, a seek, or a feed restart: no point easing across that gap.
       if (head === null || Math.abs(aim - head) > GPS_HEAD_SNAP_MS) {
         gpsHeadRef.current = aim;
       } else {
-        const error = aim - head; // positive = playback is running behind
+        const error = aim - head;
         const trim = Math.max(
           -GPS_HEAD_MAX_TRIM,
           Math.min(GPS_HEAD_MAX_TRIM, error / GPS_HEAD_TRIM_SCALE),
@@ -915,7 +751,6 @@ export default function TrackMap({
     }
 
     const totalPoints = points.length;
-    // Base speed: complete a lap in ~85 seconds
     const baseSpeed = totalPoints / 85;
 
     const pitOffset = 500;
@@ -930,7 +765,6 @@ export default function TrackMap({
       let current = animatedPositionsRef.current.get(driverNumber);
 
       if (!current) {
-        // Initialize at target position
         current = {
           currentIndex: target.targetIndex,
           inPit: target.inPit,
@@ -939,7 +773,6 @@ export default function TrackMap({
         animatedPositionsRef.current.set(driverNumber, current);
       }
 
-      // 1. If the driver is in pit, snap them instantly to their pit box coordinate (no transitions, sliding or floating)
       if (target.inPit) {
         gpsBufferRef.current.delete(driverNumber);
         if (!current.inPit || current.currentIndex !== target.targetIndex) {
@@ -948,16 +781,12 @@ export default function TrackMap({
           hasChanges = true;
         }
       } else {
-        // 2. If transitioning from pit to track, snap to starting track position
         if (current.inPit) {
           current.inPit = false;
           current.currentIndex = target.targetIndex;
           hasChanges = true;
         }
 
-        // 3a. GPS: delayed playback. Buffer fixes as they arrive and render
-        // the position at (now - delay), interpolating between the two
-        // samples around that instant. No chasing, no catch-up stalls.
         if (target.gps) {
           const playback = playGpsBuffer(driverNumber, target, gpsHeadRef.current ?? 0);
           if (playback !== null) {
@@ -977,25 +806,19 @@ export default function TrackMap({
           gpsBufferRef.current.delete(driverNumber);
         }
 
-        // 3b. Non-GPS targets: animate using circular shortest-path interpolation
-        // This solves GPS fluctuations, finish line wrap-arounds, and backward steps mathematically
         let diff = target.targetIndex - current.currentIndex;
         diff = (diff + totalPoints / 2) % totalPoints;
         if (diff < 0) diff += totalPoints;
         diff -= totalPoints / 2;
 
-        // On-track cars only ever advance around the lap; a target that sits
-        // behind the car is GPS/estimate noise, not a real reversal (pit rejoins
-        // are handled by the snap above). Never reverse — hold the position until
-        // the target is ahead again. Lap wrap-around already resolves to a
-        // forward path above, so this doesn't break the finish-line crossing.
+        // On-track cars never reverse; a target behind the car is noise, so hold until it is ahead.
         if (diff < 0) diff = 0;
 
         const absDiff = Math.abs(diff);
 
         let targetVelocity = baseSpeed;
         if (absDiff > totalPoints * 0.1) {
-          targetVelocity = baseSpeed * 4; // Catch up fast for large jumps
+          targetVelocity = baseSpeed * 4;
         } else if (absDiff > totalPoints * 0.03) {
           targetVelocity = baseSpeed * 2;
         } else if (absDiff < 2) {
@@ -1013,9 +836,7 @@ export default function TrackMap({
             (current.currentIndex + step + totalPoints) % totalPoints;
           hasChanges = true;
         } else if (!target.hasFix) {
-          // No real position fix — keep drifting at base speed so cars appear
-          // to be racing rather than frozen. Target updates override the drift
-          // when real data arrives (GPS, mini-sectors, or trackProgress).
+          // No real position: keep drifting at base speed rather than freeze.
           current.currentIndex =
             (current.currentIndex + baseSpeed * deltaTime + totalPoints) %
             totalPoints;
@@ -1052,7 +873,6 @@ export default function TrackMap({
     playGpsBuffer,
     animatedPositions.size,
   ]);
-  // Start animation loop
   useEffect(() => {
     if (points && points.length > 0) {
       lastFrameTimeRef.current = performance.now();
@@ -1066,14 +886,12 @@ export default function TrackMap({
     };
   }, [animate, points]);
 
-  // Build car positions for rendering from animated state
   const carPositions = useMemo(() => {
     return drivers.map((driver) => {
       const pos = animatedPositions.get(driver.driverNumber);
       if (pos) {
         return { driver, x: pos.x, y: pos.y, inPit: pos.inPit };
       }
-      // Fallback if no animated position yet
       const target = targetPositions.get(driver.driverNumber);
       if (target && points && points.length > 0) {
         const point = points[Math.floor(target.targetIndex) % points.length];
@@ -1101,14 +919,9 @@ export default function TrackMap({
 
   const [minX, minY, widthX, widthY] = bounds;
 
-  // Helper to get SVG path for a specific yellow-flag sector.
-  // Tries miniSectorBoundaries (from miniSectorsIndexes) first; falls back to
-  // marshalSectorBoundaries (computed from marshalSectors arc lengths — always
-  // available from multiviewer even when miniSectorsIndexes is absent).
   const getMiniSectorPath = (sectorNum: number) => {
     if (!points) return "";
 
-    // Primary: miniSectorsIndexes-based boundaries (array, 0-indexed internally)
     if (miniSectorBoundaries) {
       let index = sectorNum;
       if (index < 0 || index >= miniSectorBoundaries.length)
@@ -1124,7 +937,6 @@ export default function TrackMap({
       }
     }
 
-    // Fallback: marshalSectors arc-length boundaries (Map keyed by sector number)
     if (marshalSectorBoundaries) {
       const boundary = marshalSectorBoundaries.get(sectorNum);
       if (boundary) {
@@ -1140,24 +952,17 @@ export default function TrackMap({
     return "";
   };
 
-  // Every width scales off the outer ribbon, so one slider keeps the outline,
-  // the surface, the flag overlays and the start/finish line in proportion.
   const widthScale = view.width / 300;
-  // Thickness is stored as a share of the ribbon's width, so the two stay in
-  // proportion however wide the track is set.
   const slabDepth = (view.width * view.depthPct) / 100;
   const trackPath = `M${points[0].x},${points[0].y} ${points
     .map((point) => `L${point.x},${point.y}`)
     .join(" ")} Z`;
 
-  // The flank of the slab: one copy of the ribbon per step, painted deepest
-  // first. Colour and opacity both ramp down so the body dissolves into the
-  // shadow instead of ending on a hard edge.
   const flankFor = ([r, g, b]: readonly [number, number, number]) => {
     if (!view.iso || slabDepth <= 0) return [];
     const steps = Math.min(32, Math.max(8, Math.round(slabDepth / 4)));
     return Array.from({ length: steps }, (_, i) => {
-      const k = (i + 1) / steps; // 1 = deepest
+      const k = (i + 1) / steps;
       const shade = (c: number) => Math.round(c * (0.62 - 0.5 * k));
       return {
         dy: slabDepth * k,
@@ -1167,11 +972,8 @@ export default function TrackMap({
     }).reverse();
   };
 
-  // A full-lap flag is drawn as a translucent wash over the whole ribbon, so
-  // the slab's flank has to pick up the colour the surface ends up with —
-  // otherwise the lap is orange on top and grey down the side.
   const fullLapWash = (() => {
-    if (isRedFlag) return null; // red already repaints the surface itself
+    if (isRedFlag) return null;
     if (trackStatus?.status === 4) return { rgb: [255, 165, 0] as const, alpha: 0.5 };
     if (trackStatus?.status === 6) return { rgb: [255, 185, 0] as const, alpha: 0.45 };
     if (
@@ -1192,8 +994,6 @@ export default function TrackMap({
       : ISO_EDGE_RGB;
 
   const slabLayers = flankFor(slabBase);
-  // A flagged sector needs its own flank, or the colour reads as tape stuck on
-  // a grey slab instead of a stretch of track that is actually yellow.
   const yellowFlank = flankFor(YELLOW_FLAG_RGB);
 
   return (
@@ -1218,7 +1018,6 @@ export default function TrackMap({
         className="w-full h-full"
         xmlns="http://www.w3.org/2000/svg"
       >
-        {/* Clip paths for driver avatar popups */}
         <defs>
           {carPositions.map(({ driver }) => (
             <clipPath
@@ -1243,9 +1042,6 @@ export default function TrackMap({
                 <feGaussianBlur stdDeviation={Math.max(1, view.shadow * 0.22)} />
               </filter>
             </defs>
-            {/* Cast shadow: one blurred copy of the ribbon dropped below the
-                slab. This is what makes the track read as lifted rather than
-                as a wall ending in a hard line. */}
             <path
               d={trackPath}
               transform={`translate(0 ${slabDepth + view.shadow * 0.55})`}
@@ -1260,7 +1056,6 @@ export default function TrackMap({
           </>
         )}
 
-        {/* Flank of the slab */}
         {slabLayers.map((layer, i) => (
           <path
             key={`slab-${i}`}
@@ -1275,7 +1070,6 @@ export default function TrackMap({
           />
         ))}
 
-        {/* Track fill - changes color on red flag */}
         <path
           strokeWidth={0}
           fill={isRedFlag ? "rgba(255, 0, 0, 0.25)" : "transparent"}
@@ -1285,7 +1079,6 @@ export default function TrackMap({
             .join(" ")} Z`}
         />
 
-        {/* Track outline */}
         <path
           stroke={
             isRedFlag
@@ -1307,7 +1100,6 @@ export default function TrackMap({
             .join(" ")} Z`}
         />
 
-        {/* Track surface */}
         <path
           stroke={
             view.casing ? CASING_SURFACE : view.iso ? ISO_SURFACE : undefined
@@ -1322,14 +1114,12 @@ export default function TrackMap({
             .join(" ")} Z`}
         />
 
-        {/* Start/finish line — perpendicular to track at points[0] */}
         {(() => {
           const p0 = points[0];
           const p1 = points[1];
           const dx = p1.x - p0.x;
           const dy = p1.y - p0.y;
           const len = Math.sqrt(dx * dx + dy * dy) || 1;
-          // Perpendicular unit vector
           const px = -dy / len;
           const py = dx / len;
           const half = 350 * widthScale;
@@ -1347,7 +1137,6 @@ export default function TrackMap({
           );
         })()}
 
-        {/* Yellow flag mini sectors overlay */}
         {Array.from(yellowFlagSectors).map((sectorNum) => (
           <g key={`yellow-sector-${sectorNum}`} className="yellow-flag-sector">
             {yellowFlank.map((layer, i) => (
@@ -1374,8 +1163,6 @@ export default function TrackMap({
           </g>
         ))}
 
-        {/* Full track yellow flag when status is yellow but no specific sector,
-            OR when we have sector data but neither boundary source can paint them */}
         {isYellowFlag && (yellowFlagSectors.size === 0 || (!miniSectorBoundaries && !marshalSectorBoundaries)) && (
           <path
             stroke="#ffb900"
@@ -1390,7 +1177,6 @@ export default function TrackMap({
           />
         )}
 
-        {/* Full track VSC overlay (status 6) */}
         {trackStatus?.status === 6 && (
           <path
             stroke="#ffb900"
@@ -1405,7 +1191,6 @@ export default function TrackMap({
           />
         )}
 
-        {/* Full track SC overlay (status 4) */}
         {trackStatus?.status === 4 && (
           <path
             stroke="#FFA500"
@@ -1427,8 +1212,6 @@ export default function TrackMap({
                 cx={corner.labelPos.x}
                 cy={corner.labelPos.y}
                 r={178}
-                // Graphite, not white: a white pill out-shone the cars and
-                // fought every driver tag that crossed it.
                 fill="#1f1f24"
                 stroke="#52525b"
                 strokeWidth={14}
@@ -1461,7 +1244,6 @@ export default function TrackMap({
           ),
         )}
 
-        {/* Car dots — hovered driver rendered last so it appears on top */}
         {[...carPositions]
           .sort((a, b) =>
             a.driver.driverNumber === hoveredDriverNumber
@@ -1474,8 +1256,6 @@ export default function TrackMap({
             const teamColor =
               driver.teamColor || TEAM_COLORS[driver.team] || "#666666";
             const isHovered = driver.driverNumber === hoveredDriverNumber;
-            // Local /drivers/<TLA>.png first (curated crops), then the
-            // official headshot from the feed, then the TLA in text.
             const localFailed = failedPhotos.has(driver.code);
             const photoHref = !localFailed
               ? `/drivers/${driver.code}.png`
@@ -1489,7 +1269,6 @@ export default function TrackMap({
                 key={`car.${driver.driverNumber}`}
                 transform={`translate(${x}, ${y})`}
               >
-                {/* Label — hides on hover */}
                 <text
                   fontWeight="bold"
                   fontSize={300}
@@ -1504,7 +1283,6 @@ export default function TrackMap({
                   {driver.code}
                 </text>
 
-                {/* Avatar popup — fixed position above the dot, fades in on hover */}
                 <g
                   style={{
                     opacity: isHovered ? 1 : 0,
@@ -1512,9 +1290,7 @@ export default function TrackMap({
                     pointerEvents: "none",
                   }}
                 >
-                  {/* Team color border ring */}
                   <circle r={876} cy={-1400} fill={teamColor} />
-                  {/* White background */}
                   <circle r={818} cy={-1400} fill="white" />
                   {hasPhoto ? (
                     <image
@@ -1546,14 +1322,12 @@ export default function TrackMap({
                       {driver.code}
                     </text>
                   )}
-                  {/* Small caret pointing down toward the dot */}
                   <polygon
                     points="-180,-524 180,-524 0,-324"
                     fill={teamColor}
                   />
                 </g>
 
-                {/* Always-visible dot — renders above the avatar so it stays visible */}
                 <circle
                   r={120}
                   fill={teamColor}
@@ -1572,5 +1346,3 @@ export default function TrackMap({
     </div>
   );
 }
-
-// Generate a simple oval track for demo mode

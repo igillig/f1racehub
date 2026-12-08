@@ -1,11 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 
-// Contact form → email to the site owner via Resend's HTTP API.
-// Env: RESEND_API_KEY (required), CONTACT_TO_EMAIL (required),
-//      CONTACT_FROM_EMAIL (optional; Resend's onboarding sender by default —
-//      it can only deliver to the Resend account owner's address, which is
-//      exactly what a contact form needs, and avoids domain verification).
-
 export const runtime = "nodejs";
 
 const RESEND_URL = "https://api.resend.com/emails";
@@ -16,7 +10,7 @@ const MAX_EMAIL = 120;
 const MAX_MESSAGE = 3000;
 const MIN_MESSAGE = 10;
 
-// Per-IP rate limit (in-memory; fine for a single-instance deploy)
+// Per-IP rate limit, in memory: fine for a single instance.
 const RATE_WINDOW_MS = 60 * 60 * 1000;
 const RATE_MAX = 3;
 const hits = new Map<string, number[]>();
@@ -30,7 +24,6 @@ function isRateLimited(ip: string): boolean {
   }
   recent.push(now);
   hits.set(ip, recent);
-  // Opportunistic cleanup so the map doesn't grow forever
   if (hits.size > 1000) {
     hits.forEach((times, key) => {
       if (times.every((t) => now - t >= RATE_WINDOW_MS)) hits.delete(key);
@@ -51,7 +44,7 @@ interface ContactBody {
   name?: unknown;
   email?: unknown;
   message?: unknown;
-  website?: unknown; // honeypot — real users never fill it
+  website?: unknown;
 }
 
 export async function POST(req: NextRequest) {
@@ -69,7 +62,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "invalid_body" }, { status: 400 });
   }
 
-  // Honeypot hit: pretend success so bots don't learn anything
+  // Honeypot hit: pretend success so bots learn nothing.
   if (typeof body.website === "string" && body.website.trim() !== "") {
     return NextResponse.json({ ok: true });
   }

@@ -185,13 +185,6 @@ const stagger = (i: number) => ({
   transition: { delay: 0.1 + i * 0.1, duration: 0.5, ease: "easeOut" as const },
 });
 
-/**
- * Instagram's glyph in the brand gradient.
- *
- * Inlined rather than taken from lucide because a gradient has to be painted
- * on the SVG stroke itself — there is no way to hand a CSS gradient to an
- * imported icon component, and a flat purple is not the brand.
- */
 function InstagramGlyph({ size = 28 }: { size?: number }) {
   return (
     <svg
@@ -221,19 +214,11 @@ function InstagramGlyph({ size = 28 }: { size?: number }) {
   );
 }
 
-/**
- * Pill row above the CTA: Instagram and the contact form, as icons only.
- *
- * No visible labels, so both carry `aria-label` and `title` — an icon-only
- * control is otherwise unreachable for a screen reader and unguessable for
- * anyone else.
- */
 function SocialBar({ contactLabel }: { contactLabel: string }) {
   const itemClass =
     "group relative flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/20";
 
-  // No backdrop-filter on the pill: it would become the containing block for
-  // the contact modal's position:fixed overlay and knock it off-centre.
+  // No backdrop-filter: it would become the containing block of the contact modal's fixed overlay.
   return (
     <motion.div
       className="flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.03] px-1 py-1"
@@ -249,7 +234,6 @@ function SocialBar({ contactLabel }: { contactLabel: string }) {
         title="Instagram @f1racehub.ok"
         aria-label="Instagram @f1racehub.ok"
       >
-        {/* Brand gradient blooms behind the glyph on hover */}
         <span
           aria-hidden
           className="absolute inset-1 rounded-full opacity-0 blur-[7px] transition-opacity duration-300 group-hover:opacity-70"
@@ -317,7 +301,6 @@ export default function F1LandingPage({ onEnterDemo, replaySession, activeViewer
         `,
       }}
     >
-      {/* Subtle red glow from bottom */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
@@ -326,7 +309,6 @@ export default function F1LandingPage({ onEnterDemo, replaySession, activeViewer
         }}
       />
 
-      {/* Language toggle + active viewers */}
       <div className="absolute top-4 right-6 z-20 flex items-center gap-3">
         {activeViewers != null && activeViewers > 0 && (
           <span
@@ -354,9 +336,7 @@ export default function F1LandingPage({ onEnterDemo, replaySession, activeViewer
         <LanguageToggle />
       </div>
 
-      {/* Main */}
       <main className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center px-4 py-2 sm:py-6 gap-2 sm:gap-6">
-        {/* "PRÓXIMA CARRERA" label */}
         <motion.div className="flex items-center gap-3" {...stagger(0)}>
           <div className="w-10 h-px bg-primary opacity-70" />
           <span
@@ -368,7 +348,6 @@ export default function F1LandingPage({ onEnterDemo, replaySession, activeViewer
           <div className="w-10 h-px bg-primary opacity-70" />
         </motion.div>
 
-        {/* Flag + Event name */}
         {loading ? (
           <div className="flex flex-col items-center gap-4">
             <div className="text-5xl opacity-20">🏁</div>
@@ -413,7 +392,6 @@ export default function F1LandingPage({ onEnterDemo, replaySession, activeViewer
           </motion.p>
         )}
 
-        {/* Countdown section */}
         {nextSession && !loading && (
           <>
             <motion.div className="w-full max-w-sm" {...stagger(3)}>
@@ -489,7 +467,6 @@ export default function F1LandingPage({ onEnterDemo, replaySession, activeViewer
               </motion.div>
             )}
 
-            {/* Weekend schedule */}
             {weekendSessions.length > 0 && (
               <motion.div
                 className="w-full max-w-sm"
@@ -523,14 +500,9 @@ export default function F1LandingPage({ onEnterDemo, replaySession, activeViewer
         )}
       </main>
 
-      {/* CTA */}
       <footer className="relative z-10 shrink-0 flex flex-col items-center gap-2 sm:gap-4 py-3 sm:py-8 px-4">
-        {/* Instagram + contact, right above the demo button */}
         <SocialBar contactLabel={t("footer.contact")} />
 
-        {/* Links to the indexable content pages — these are the homepage's
-            internal links, so they matter for crawl discovery as well as
-            navigation. */}
         <nav className="flex items-center gap-3 text-[11px] uppercase tracking-[0.15em]">
           <Link
             href="/calendario"

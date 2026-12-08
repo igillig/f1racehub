@@ -21,17 +21,14 @@ interface DriverRowProps {
   isPinned?: boolean;
   onPin?: (driverNumber: string | null) => void;
   gapPrimary?: "gap" | "interval";
-  /** How much the table has given up to the map. See @/lib/timingDensity. */
   density?: Density;
   showPlaces?: boolean;
   placesShown?: boolean;
 }
 
-// Empty time format placeholder
 const EMPTY_TIME = "--:--.---";
 const EMPTY_SECTOR = "--.---";
 
-// Mini sector bars - full width with better spacing and rounded corners
 function MiniSectors({
   sectors,
   count = 6,
@@ -45,7 +42,6 @@ function MiniSectors({
   maxBar: number;
   t: (key: string, params?: Record<string, string | number>) => string;
 }) {
-  // Use actual sectors length if available, otherwise use count
   const actualCount = sectors?.length || count;
   const items = sectors || Array(actualCount).fill("none");
 
@@ -62,8 +58,6 @@ function MiniSectors({
       {items.map((status, i) => (
         <div
           key={i}
-          // Grows into the surplus when the table is wider than this density
-          // level needs, instead of leaving the column half empty.
           style={{ flex: `1 1 ${bar}px`, minWidth: bar, maxWidth: maxBar }}
           className={cn(
             "h-[5px] rounded-[2px] cursor-default",
@@ -80,7 +74,6 @@ function MiniSectors({
   );
 }
 
-// Tire compound icon using SVG images
 function TireCompound({
   compound,
   laps,
@@ -105,7 +98,6 @@ function TireCompound({
   const compoundKey = compound?.toLowerCase() || "medium";
   const compoundName = getCompoundName(compound);
 
-  // Map compound to image file
   const imageMap: Record<string, string> = {
     soft: "/images/tires/soft.svg",
     medium: "/images/tires/medium.svg",
@@ -177,9 +169,6 @@ export function PlacesBadge({ driver }: { driver: Driver }) {
   );
 }
 
-// PIT indicator - shows cyan PIT when in pit, yellow OUT on pit-out lap, dim
-// otherwise. For a few seconds after a stop it shows the stationary time in
-// red instead.
 function PitIndicator({
   inPit,
   isPitOutLap,
@@ -220,7 +209,6 @@ function PitIndicator({
   );
 }
 
-// Sector cell with mini sectors on top, times below side by side
 function SectorCell({
   miniSectors,
   time,
@@ -239,7 +227,7 @@ function SectorCell({
   bar: number;
   maxBar: number;
   isBestOverall?: boolean;
-  isActive?: boolean; // true if this sector is current or just completed
+  isActive?: boolean;
   t: (key: string, params?: Record<string, string | number>) => string;
 }) {
   const getTooltip = (s: SectorStatus) => {
@@ -249,20 +237,16 @@ function SectorCell({
     return t("driver.sectorCurrent");
   };
 
-  // Use dynamic count based on actual sectors
   const sectorCount = miniSectors?.length || 6;
 
-  // Determine time color based on status and whether sector has time
   const getTimeColor = () => {
-    // If sector has a recorded time, color based on status
     if (time) {
-      if (status === "purple") return "text-[oklch(.541_.281_293.009)]"; // Purple for overall best
-      if (status === "green") return "text-[oklch(.696_.17_162.48)]"; // Green for personal best
-      return "text-white"; // Yellow/normal = white (it's a recorded time this lap)
+      if (status === "purple") return "text-[oklch(.541_.281_293.009)]";
+      if (status === "green") return "text-[oklch(.696_.17_162.48)]";
+      return "text-white";
     }
-    // No time recorded yet
-    if (isActive) return "text-white"; // Currently in this sector
-    return "text-zinc-400"; // Past sector without time (shouldn't happen often)
+    if (isActive) return "text-white";
+    return "text-zinc-400";
   };
 
   return (
@@ -315,57 +299,41 @@ export default function DriverRow({
   const { t } = useLanguage();
 
   const level = DENSITY[density];
-  // The driver column is the second thing to give: the position number and the
-  // code badge both tighten rather than either one disappearing.
   const compact = level.driver < DENSITY[0].driver;
 
-  // Use teamColor from API first, then fallback to hardcoded TEAM_COLORS
   const teamColor = driver.teamColor || TEAM_COLORS[driver.team] || "#888";
   const teamLogo = TEAM_LOGOS_2026[driver.team];
 
-  // eliminationCutoff is computed in TimingBoard from actual active driver count
-  // so it's always correct regardless of grid size or session type.
   const inEliminationZone =
     eliminationCutoff != null && driver.position >= eliminationCutoff;
-  // Use knockedOut from API - it's set when driver is eliminated from qualifying
   const eliminated = driver.knockedOut;
 
   const s1Count = driver.sector1SegmentCount || 6;
   const s2Count = driver.sector2SegmentCount || 6;
   const s3Count = driver.sector3SegmentCount || 6;
 
-  // Determine which sector the driver is currently in based on minisectors
-  // A sector is "active" if it has segments with status != "none" or has a recorded time
   const getCurrentSector = (): number => {
     if (!driver.miniSectors || driver.miniSectors.length === 0) return 1;
 
-    // Check S3 segments (after s1Count + s2Count)
     const s3Start = s1Count + s2Count;
     const s3Segments = driver.miniSectors.slice(s3Start);
     const hasS3Activity = s3Segments.some((s) => s !== "none");
     if (hasS3Activity) return 3;
 
-    // Check S2 segments
     const s2Segments = driver.miniSectors.slice(s1Count, s1Count + s2Count);
     const hasS2Activity = s2Segments.some((s) => s !== "none");
     if (hasS2Activity) return 2;
 
-    // Default to S1
     return 1;
   };
 
   const currentSector = getCurrentSector();
 
-  // A sector is active if:
-  // - It's the current sector OR
-  // - It's the sector just before the current one (just completed)
   const isSectorActive = (sectorNum: number): boolean => {
-    // If sector has a time, it was just completed - show as active
     if (sectorNum === 1 && driver.sector1) return true;
     if (sectorNum === 2 && driver.sector2) return true;
     if (sectorNum === 3 && driver.sector3) return true;
 
-    // If it's the current sector being driven
     return sectorNum === currentSector;
   };
 
@@ -397,7 +365,6 @@ export default function DriverRow({
             : "3px solid transparent",
       }}
     >
-      {/* Position — number only, no color background */}
       <div
         className="flex items-center justify-end h-[38px] cursor-pointer"
         title={isPinned ? "Click to unpin" : driver.name}
@@ -411,7 +378,6 @@ export default function DriverRow({
         </span>
       </div>
 
-      {/* Driver — team logo + 3-letter code, no color background */}
       <div
         className="relative flex items-center h-[38px] gap-2 overflow-hidden cursor-pointer rounded-md px-1"
         title={isPinned ? "Click to unpin" : driver.name}
@@ -438,7 +404,6 @@ export default function DriverRow({
           {driver.code}
         </span>
         {showPlaces && <PlacesGained driver={driver} shown={placesShown} />}
-        {/* Pin overlay — shown on row hover or when pinned */}
         <div
           className={cn(
             "absolute inset-0 flex items-center justify-center rounded-md transition-opacity duration-150",
@@ -455,8 +420,6 @@ export default function DriverRow({
         </div>
       </div>
 
-      {/* PIT indicator — the first column dropped when the table runs out of
-          room. The pit count stays visible in the tire cell until that goes. */}
       {level.pit && (
         <PitIndicator
           inPit={driver.inPit}
@@ -466,7 +429,6 @@ export default function DriverRow({
         />
       )}
 
-      {/* Tire with L and PIT */}
       {level.tire && (
         <TireCompound
           compound={driver.tire.compound}
@@ -476,7 +438,6 @@ export default function DriverRow({
         />
       )}
 
-      {/* Gap */}
       {driver.retired ? <div /> : (
         <div className="text-right leading-none">
           <div
@@ -510,7 +471,6 @@ export default function DriverRow({
         </div>
       )}
 
-      {/* Last Lap + Best */}
       <div className="text-right leading-none">
         <div
           className={cn(
@@ -546,7 +506,6 @@ export default function DriverRow({
         </div>
       </div>
 
-      {/* S1 */}
       <SectorCell
         miniSectors={driver.miniSectors?.slice(
           0,
@@ -562,7 +521,6 @@ export default function DriverRow({
         t={t}
       />
 
-      {/* S2 */}
       <SectorCell
         miniSectors={driver.miniSectors?.slice(
           driver.sector1SegmentCount || 6,
@@ -578,7 +536,6 @@ export default function DriverRow({
         t={t}
       />
 
-      {/* S3 */}
       <SectorCell
         miniSectors={driver.miniSectors?.slice(
           (driver.sector1SegmentCount || 6) + (driver.sector2SegmentCount || 6),

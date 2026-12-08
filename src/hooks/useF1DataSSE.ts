@@ -21,22 +21,16 @@ import {
   type StreamEventName,
 } from "@/lib/frameQueue";
 
-// The browser goes through the Next.js rewrite (/api/proxy); the proxy itself
-// is not exposed, so NEXT_PUBLIC_PROXY_URL stays empty in production.
 const PROXY_URL =
   process.env.NEXT_PUBLIC_PROXY_URL ||
   (typeof window !== "undefined"
     ? "/api/proxy"
     : process.env.INTERNAL_PROXY_URL || "http://localhost:4000");
 
-// Where the SSE stream alone is read from. Set to a public origin of the proxy
-// (e.g. https://stream.example.com) to take Next.js out of the stream's path:
-// through the rewrite every viewer costs two sockets and every byte is written
-// twice. Empty = the rewrite, as everything else. Baked at build time.
+// Optional public origin for the SSE stream alone, so it bypasses Next.js (two sockets and a double write per viewer).
 const STREAM_URL = process.env.NEXT_PUBLIC_STREAM_URL || PROXY_URL;
 
-// Reconnect backoff. Jittered: after a deploy or a dropped proxy every viewer
-// reconnects at once, and each reconnect costs a full snapshot.
+// Jittered: after a deploy every viewer reconnects at once, and each reconnect costs a full snapshot.
 const RECONNECT_BASE_MS = 2000;
 const RECONNECT_MAX_MS = 30_000;
 function reconnectDelay(attempt: number): number {
@@ -44,8 +38,6 @@ function reconnectDelay(attempt: number): number {
   return Math.round(ceiling * (0.5 + Math.random()));
 }
 
-// How often to ask /status as a fallback. The stream itself carries status
-// changes; this only covers a proxy that doesn't send them.
 const STATUS_POLL_MS = 60_000;
 
 interface ProxyStatus {
@@ -67,19 +59,8 @@ interface F1DataState {
   error: string | null;
   proxyMode: string | null;
   signalrDegraded: boolean;
-  /** Viewers on the dashboard right now, as the proxy counts them. */
   viewers: number;
-  /**
-   * True while a requested delay cannot be honoured yet because the stream
-   * does not reach that far back — the first seconds after the proxy starts.
-   * What is on screen is older than live, just not by the full amount.
-   */
   delaySyncing: boolean;
-  /**
-   * Increments on every (re)connect. Downstream state that keeps its own
-   * playback clock (the track map's GPS buffer) uses it to reset in step with
-   * the fresh snapshot a reconnect serves.
-   */
   streamEpoch: number;
 }
 
@@ -102,7 +83,6 @@ const defaultTrackStatus: TrackStatusInfo = {
   message: "",
 };
 
-// Map OpenF1/SignalR track flag string to numeric status used by the UI
 const FLAG_TO_STATUS: Record<string, number> = {
   GREEN: 1,
   YELLOW: 2,
@@ -113,7 +93,6 @@ const FLAG_TO_STATUS: Record<string, number> = {
   "VSC ENDING": 8,
 };
 
-// Format raw seconds to "M:SS.mmm" lap time string
 function formatLapTime(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || seconds <= 0) return "";
   const mins = Math.floor(seconds / 60);
@@ -122,14 +101,12 @@ function formatLapTime(seconds: number | null | undefined): string {
   return mins > 0 ? `${mins}:${secsStr}` : secsStr;
 }
 
-// Format raw gap/interval (number in seconds) to "+X.XXX" string
 function formatGap(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === 0) return "";
-  if (typeof value === "string") return value; // e.g. "LAP" for lapped cars
+  if (typeof value === "string") return value;
   return `+${value.toFixed(3)}`;
 }
 
-// Segment status code → SectorStatus
 function segmentStatus(code: number): SectorStatus {
   if (code === 2051) return "purple";
   if (code === 2049) return "green";
@@ -138,8 +115,6 @@ function segmentStatus(code: number): SectorStatus {
   return "none";
 }
 
-// Derive sector time colour from actual timing data.
-// Purple = beats or matches the session record; green = personal best; yellow = slower.
 function computeSectorTimeStatus(
   current: number | null | undefined,
   personal: number | null | undefined,
@@ -152,19 +127,7 @@ function computeSectorTimeStatus(
 }
 
 interface StreamOptions {
-  /**
-   * How far behind live to run, in ms. Zero streams as it arrives. Frames are
-   * held in a queue and applied once the proxy's clock has moved past their
-   * timestamp plus this much, which is what lets someone line the dashboard up
-   * with a TV broadcast. See useBroadcastDelay.
-   */
   delayMs?: number;
-  /**
-   * Whether `delayMs` is final. The proxy picks a viewer's starting point from
-   * it, so the stream stays closed until it is known — connecting live first
-   * and correcting afterwards would show exactly the seconds a delay is set to
-   * avoid.
-   */
   ready?: boolean;
 }
 
@@ -186,34 +149,20 @@ export function useF1DataSSE({
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [proxyMode, setProxyMode] = useState<string | null>(null);
-  // True when the proxy is in live mode but the official SignalR feed is not
-  // connected (reconnecting, expired token) — data stops arriving.
   const [signalrDegraded, setSignalrDegraded] = useState(false);
   const [delaySyncing, setDelaySyncing] = useState(false);
-  // Increments every time the stream (re)connects. A reconnect serves a fresh
-  // snapshot, so anything that keeps its own playback state keyed to the data
-  // clock — the track map's GPS buffer — has to be told to start over, or it
-  // keeps playing the pre-reconnect positions against a rewound stream.
+  // Bumped on every (re)connect so the map's GPS buffer resets with the fresh snapshot.
   const [streamEpoch, setStreamEpoch] = useState(0);
   const [viewers, setViewers] = useState(1);
   const reconnectAttemptRef = useRef(0);
 
-  // ── Broadcast delay ────────────────────────────────────────────────────────
-  // Frames wait in the queue until the proxy's clock, as estimated from the
-  // timestamps the frames themselves carry, has moved past their own plus the
-  // delay. Everything downstream — the table, the map, the session clock — is
-  // then uniformly that far behind live, with no component left looking at the
-  // present.
   const queueRef = useRef(createFrameQueue());
   const serverClockRef = useRef(createServerClock());
   const delayMsRef = useRef(delayMs);
   delayMsRef.current = delayMs;
   const readyRef = useRef(ready);
   readyRef.current = ready;
-  // Set when the proxy was reachable but the delay was not settled yet, so the
-  // stream can be opened as soon as it is.
   const startWhenReadyRef = useRef(false);
-  // Send time of the newest frame applied, i.e. how old what is on screen is.
   const lastAppliedTsRef = useRef<number | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -222,19 +171,14 @@ export function useF1DataSSE({
   const statusPollIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const clockIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const isConnectedRef = useRef(false);
-  // Stale-connection watchdog: tracks the last time an SSE event actually
-  // arrived. If the stream silently stops delivering (a half-dead socket buffers
-  // writes without throwing, so onerror never fires), we force a reconnect so
-  // the dashboard self-heals instead of freezing until the user refreshes.
+  // A half-dead socket buffers writes without firing onerror: reconnect when the stream goes quiet.
   const lastSseEventRef = useRef<number>(Date.now());
   const staleWatchdogRef = useRef<NodeJS.Timeout | null>(null);
-  const STALE_EVENT_MS = 45000; // no SSE event in 45s → stale, force reconnect
+  const STALE_EVENT_MS = 45000;
   const WATCHDOG_CHECK_MS = 10000;
 
-  // Clock data received from the proxy (data.clock)
   const clockRef = useRef<{ utc: string; remaining: string; extrapolating?: boolean } | null>(null);
 
-  // Driver info cache populated from data.drivers
   const driverListRef = useRef<
     Record<
       string,
@@ -248,47 +192,30 @@ export function useF1DataSSE({
     >
   >({});
 
-  // Car location cache from data.location
   const carDataRef = useRef<
     Record<string, { x: number; y: number; t?: number }>
   >({});
-  // Merged timing for every driver. The proxy only sends drivers whose entry
-  // actually changed (~1 of 22 per frame), so the update alone is not a picture
-  // of the session: session-wide values like the best sector times, and the
-  // driver rows themselves, have to be built from the accumulated state.
+  // Frames carry only the drivers that changed, so rows are built from the accumulated state.
   const timingRef = useRef<Record<string, Partial<OpenF1TimingEntry>>>({});
 
-  // Session-wide max segment counts so all drivers show the same bar count
   const maxSegCounts = useRef<{ s1: number; s2: number; s3: number }>({
     s1: 6,
     s2: 6,
     s3: 6,
   });
 
-  // Session type drives the sort order (Race vs Practice/Qualifying)
   const sessionTypeRef = useRef<string>("Race");
-  // Start of the session on air, in ms. Radio clips older than this belong to
-  // the previous session and are filtered out of the list.
   const sessionStartRef = useRef<number | null>(null);
 
-  // Fastest lap seen in this session (raw seconds), used to set lastLapOverallFastest
   const sessionFastestLapRef = useRef<number>(Infinity);
   const sessionFastestDriverRef = useRef<string | null>(null);
 
-  // Track qualifying part so we can reset fastest-lap tracking when it advances
   const qualifyingPartRef = useRef<number | undefined>(undefined);
 
-  // Whether the official SignalR feed is the authoritative live position source
-  // (signalr-live with the feed connected). When true, race positions update on
-  // every change and are the correct sort key. When false (replay, or live with
-  // the feed down), position can be stale, so we fall back to sorting by gap.
   const signalrOwnsPositionRef = useRef(false);
 
   const applyStatus = useCallback((data: ProxyStatus) => {
     if (data.mode) setProxyMode(data.mode);
-    // SignalR is the only live source, and the authoritative one for race
-    // positions. Degraded = a live session with the feed not connected; in
-    // replay/standby a missing feed is expected.
     const signalrLive = data.mode === "signalr-live";
     signalrOwnsPositionRef.current = signalrLive && data.signalrRunning === true;
     setSignalrDegraded(signalrLive && data.signalrRunning === false);
@@ -299,7 +226,6 @@ export function useF1DataSSE({
     if (!data) return;
 
     try {
-      // ── 1. Driver info cache ─────────────────────────────────────────────
       const driversData = data.drivers;
       if (driversData && typeof driversData === "object") {
         Object.entries(driversData).forEach(([num, d]) => {
@@ -315,7 +241,6 @@ export function useF1DataSSE({
         });
       }
 
-      // ── 2. Location cache ───────────────────────────────────────────────
       const locationData = data.location;
       if (locationData && typeof locationData === "object") {
         Object.entries(locationData).forEach(([num, loc]) => {
@@ -325,7 +250,6 @@ export function useF1DataSSE({
         });
       }
 
-      // ── 3. Session info ─────────────────────────────────────────────────
       const sessionData = data.session;
       const lapCount = data.lap_count;
 
@@ -335,8 +259,6 @@ export function useF1DataSSE({
 
         if (sessionData?.date_start) {
           const started = new Date(sessionData.date_start).getTime();
-          // 10 min of slack: grid and installation-lap chatter comes in
-          // before the session officially opens.
           sessionStartRef.current = Number.isFinite(started)
             ? started - 10 * 60 * 1000
             : null;
@@ -364,8 +286,6 @@ export function useF1DataSSE({
             : true,
         }));
 
-        // When the qualifying segment advances (Q1→Q2, Q2→Q3), reset fastest-lap
-        // tracking so the new segment starts fresh.
         const newPart = sessionData?.qualifying_part;
         if (
           newPart != null &&
@@ -378,7 +298,6 @@ export function useF1DataSSE({
         if (newPart != null) qualifyingPartRef.current = newPart;
       }
 
-      // ── 4. Clock ────────────────────────────────────────────────────────
       const clockData = data.clock;
       if (clockData?.remaining && clockData?.utc) {
         clockRef.current = {
@@ -388,14 +307,11 @@ export function useF1DataSSE({
         };
       }
 
-      // ── 5. Track status ─────────────────────────────────────────────────
       const trackStatusData = data.track_status;
       if (trackStatusData?.flag) {
         setTrackStatus((prev) => {
           const next = FLAG_TO_STATUS[trackStatusData.flag] ?? 1;
-          // Once CHEQUERED is showing in Q3 (or non-qualifying), don't let a
-          // concurrent yellow flag from an incident downgrade it — the session
-          // is over and the clock code would re-assert CHEQUERED every second.
+          // Once CHEQUERED shows, a late yellow must not downgrade it.
           const qualiPart = qualifyingPartRef.current;
           const isEndOfSession = qualiPart === undefined || qualiPart >= 3;
           if (prev.status === 7 && isEndOfSession && next !== 7) return prev;
@@ -403,7 +319,6 @@ export function useF1DataSSE({
         });
       }
 
-      // ── 6. Weather ──────────────────────────────────────────────────────
       const weatherData = data.weather;
       if (weatherData) {
         setWeather({
@@ -417,7 +332,6 @@ export function useF1DataSSE({
         });
       }
 
-      // ── 7. Team radio ────────────────────────────────────────────────────
       const teamRadioData = data.team_radio;
       const str = (v: unknown): string | undefined =>
         typeof v === "string" && v ? v : undefined;
@@ -436,8 +350,6 @@ export function useF1DataSSE({
                 ? r.transcript_segments
                 : undefined,
             }));
-          // Merge by clip URL instead of first-wins: a transcript arrives on
-          // a later frame than the clip.
           const byPath = new Map<string, RadioCapture>();
           for (const capture of [...prev, ...newCaptures]) {
             const existing = byPath.get(capture.path);
@@ -447,9 +359,7 @@ export function useF1DataSSE({
                 ? {
                     ...existing,
                     ...capture,
-                    // A later frame can carry the clip with no caption at
-                    // all (state rebuilt after a proxy restart) — never let it
-                    // erase one we already have.
+                    // A later frame without a caption (proxy restart) must not erase one we already have.
                     transcript: capture.transcript ?? existing.transcript,
                     transcriptEn:
                       capture.transcriptEn ?? existing.transcriptEn,
@@ -461,8 +371,7 @@ export function useF1DataSSE({
                 : capture,
             );
           }
-          // Clips from the session before this one: a tab left open across a
-          // session rollover would keep them on screen for the whole race.
+          // A tab left open across a session change would keep the previous session's clips.
           const cutoff = sessionStartRef.current;
           const unique = Array.from(byPath.values()).filter((c) => {
             if (!cutoff) return true;
@@ -476,7 +385,6 @@ export function useF1DataSSE({
         });
       }
 
-      // ── 8. Race control messages ─────────────────────────────────────────
       const raceControlData = data.race_control_messages;
       if (Array.isArray(raceControlData) && raceControlData.length > 0) {
         setRaceControlMessages((prev) => {
@@ -506,22 +414,13 @@ export function useF1DataSSE({
         });
       }
 
-      // ── 9. Car telemetry ────────────────────────────────────────────────────
       const carDataRaw = data.car_data;
       if (carDataRaw && typeof carDataRaw === "object") {
         setCarData(carDataRaw);
       }
 
-      // Every GPS fix the proxy queued since its last flush, per driver. The
-      // single `location` slot only carries the newest one; these are the full
-      // stream, and the track map needs them to interpolate without holes.
       const locationFixes = data.location_fixes;
 
-      // ── 10. Timing data → drivers ─────────────────────────────────────────
-      // Merge this update's drivers into the accumulated timing, then work from
-      // the accumulated copy: a frame carries only the drivers that changed, and
-      // an update with no timing at all still has to rebuild the rows so the
-      // track map receives its GPS fixes.
       if (data.timing) {
         Object.entries(data.timing).forEach(([num, entry]) => {
           timingRef.current[num] = { ...timingRef.current[num], ...entry };
@@ -530,11 +429,8 @@ export function useF1DataSSE({
       const timingData = timingRef.current;
       if (Object.keys(timingData).length === 0) return;
 
-      // Session fastest lap = the lowest personal best on the board, not the
-      // lowest lap seen since page load (wrong for anyone who joined late or
-      // reconnected). The feed's OverallFastest flag is no substitute: it
-      // arrives as a loose delta and is never cleared. Knocked-out drivers are
-      // left out: their best is from an earlier qualifying part.
+      // Session best = lowest personal best on the board, not the lowest seen since page load.
+      // Knocked-out drivers are excluded: their best is from an earlier segment.
       sessionFastestLapRef.current = Infinity;
       sessionFastestDriverRef.current = null;
       Object.entries(timingData).forEach(([num, entry]) => {
@@ -546,12 +442,10 @@ export function useF1DataSSE({
         }
       });
       const sessionFastest = sessionFastestLapRef.current;
-      // Lap times are parsed from the same feed strings, but replay ones are
-      // floats from OpenF1; compare with a margin well below a thousandth.
+      // Replay lap times are OpenF1 floats: compare with a margin.
       const sameLap = (a: unknown, b: number) =>
         typeof a === "number" && a > 0 && Math.abs(a - b) < 0.0005;
 
-      // Compute overall session-best sector times across all drivers (for purple highlighting)
       const overallBestSectors = { s1: Infinity, s2: Infinity, s3: Infinity };
       Object.values(timingData).forEach((entry) => {
         if (
@@ -586,14 +480,12 @@ export function useF1DataSSE({
             headshotUrl: apiInfo?.headshotUrl || "",
           };
 
-          // Tire info comes from timing entry directly
           const tire: TireInfo = {
             compound: entry.compound || existing?.tire?.compound || "UNKNOWN",
             age: entry.tyre_age ?? existing?.tire?.age ?? 0,
             isNew: false,
           };
 
-          // Segments (plain number arrays)
           const segs1: number[] = Array.isArray(entry.segments_1)
             ? entry.segments_1
             : [];
@@ -604,7 +496,6 @@ export function useF1DataSSE({
             ? entry.segments_3
             : [];
 
-          // Update session-wide max so all drivers show equal bar counts
           if (segs1.length > maxSegCounts.current.s1)
             maxSegCounts.current.s1 = segs1.length;
           if (segs2.length > maxSegCounts.current.s2)
@@ -619,7 +510,6 @@ export function useF1DataSSE({
           const s3Count =
             maxSegCounts.current.s3 || existing?.sector3SegmentCount || 6;
 
-          // Build padded mini-sector array
           const padNone = (arr: SectorStatus[], n: number): SectorStatus[] => {
             const r = arr.slice(0, n);
             while (r.length < n) r.push("none");
@@ -637,15 +527,12 @@ export function useF1DataSSE({
               ]
             : existing?.miniSectors || [];
 
-          // Track progress: fraction of non-zero segments
           const allSegs = [...segs1, ...segs2, ...segs3];
           const trackProgress =
             allSegs.length > 0
               ? allSegs.filter((s) => s !== 0).length / allSegs.length
               : 0;
 
-          // Sector-level status based on actual timing data (not mini-segments).
-          // Only one driver can hold the session record per sector.
           const s1Status =
             entry.sector_1 != null
               ? computeSectorTimeStatus(
@@ -691,14 +578,11 @@ export function useF1DataSSE({
               entry.last_lap !== undefined
                 ? formatLapTime(entry.last_lap)
                 : (existing?.lastLap ?? ""),
-            // The live feed never sets last_lap_is_pb (only replay does), so
-            // a last lap equal to the driver's best is the personal best.
+            // The live feed never sets last_lap_is_pb, so a last lap equal to the best is the PB.
             lastLapPersonalBest:
               entry.last_lap_is_pb === true ||
               (typeof entry.best_lap === "number" &&
                 sameLap(entry.last_lap, entry.best_lap)),
-            // Purple only while the last lap IS the fastest one — the driver
-            // holding it shows white again on their next, slower lap.
             lastLapOverallFastest:
               num === sessionFastestDriverRef.current &&
               sameLap(entry.last_lap, sessionFastest),
@@ -757,8 +641,7 @@ export function useF1DataSSE({
               entry.in_pit !== undefined
                 ? entry.in_pit
                 : (existing?.inPit ?? false),
-            // OUT badge is only meaningful in Practice/Qualifying (lap doesn't count).
-            // In Race/Sprint, the out-lap is a normal racing lap — suppress the badge.
+            // The OUT badge only matters in Practice/Qualifying; in a race the out-lap is a racing lap.
             isPitOutLap:
               (sessionTypeRef.current !== "Race" && sessionTypeRef.current !== "Sprint")
                 ? (entry.is_pit_out_lap !== undefined
@@ -785,14 +668,12 @@ export function useF1DataSSE({
             trackX: carDataRef.current[num]?.x ?? existing?.trackX,
             trackY: carDataRef.current[num]?.y ?? existing?.trackY,
             trackT: carDataRef.current[num]?.t ?? existing?.trackT,
-            // Only this update's fixes — no carry-over, they are consumed once.
             trackFixes: locationFixes?.[num],
           };
 
           driversMap.set(num, driver);
         });
 
-        // Parse lap time string to milliseconds for sorting
         const parseLapTime = (lapTime: string | undefined): number => {
           if (!lapTime || lapTime === "" || lapTime === "---") return Infinity;
           const parts = lapTime.split(/[:.]/).map(Number);
@@ -808,8 +689,6 @@ export function useF1DataSSE({
           sessionTypeRef.current?.includes("Practice") ||
           sessionTypeRef.current?.includes("Qualifying");
 
-        // The session's driver list is the authority: it keeps drivers from a
-        // previous session (e.g. the demo) from lingering in the table.
         const sessionDriverNums = Object.keys(driverListRef.current);
         if (sessionDriverNums.length > 0) {
           for (const num of Array.from(driversMap.keys())) {
@@ -822,7 +701,6 @@ export function useF1DataSSE({
           .sort((a, b) => {
             if (a.retired && !b.retired) return 1;
             if (!a.retired && b.retired) return -1;
-            // Both retired → more laps completed = ranked higher (retired later)
             if (a.retired && b.retired) {
               return (b.currentLap || 0) - (a.currentLap || 0);
             }
@@ -839,40 +717,29 @@ export function useF1DataSSE({
               if (timeB === Infinity) return -1;
               return timeA - timeB;
             } else {
-              // Race/Sprint without the live feed (replay): sort by gap, which
-              // is self-consistent, and fall back to position only when gap
-              // data hasn't arrived yet. Replay positions come from OpenF1
-              // /v1/position, which only fires on changes and lags.
+              // Without the live feed (replay), sort by gap: OpenF1 positions only fire on changes and lag.
               const parseGap = (g: string) => {
-                if (!g) return 0; // leader (empty string = 0 gap)
+                if (!g) return 0;
                 if (g.toUpperCase().includes("LAP")) {
-                  // "+1 LAP" → 10000, "+2 LAPS" → 11000, etc.
                   const laps = parseInt(g, 10) || 1;
                   return 9000 + laps * 1000;
                 }
                 if (g.startsWith("+")) return parseFloat(g.slice(1)) || 0;
-                return 99999; // any other non-numeric → end
+                return 99999;
               };
 
-              // When SignalR is the authoritative live position source it updates
-              // position on every change, making position the correct primary
-              // sort key. Gap can diverge from the real running order during VSC
-              // or pit stops and made the leaderboard look wrong (bug #12).
+              // Gaps drift from the running order under VSC and pit stops; the feed's position doesn't.
               if (signalrOwnsPositionRef.current && a.position > 0 && b.position > 0) {
                 if (a.position !== b.position) return a.position - b.position;
                 return parseGap(a.gap) - parseGap(b.gap);
               }
 
-              // A driver "has gap data" if their gap string is non-empty, OR
-              // if they are the known leader (position === 1, gap deliberately "").
               const aHasGap = a.gap !== "" || a.position === 1;
               const bHasGap = b.gap !== "" || b.position === 1;
               if (aHasGap && bHasGap) {
                 const gapDiff = parseGap(a.gap) - parseGap(b.gap);
                 if (gapDiff !== 0) {
-                  // If explicit positions strongly contradict the gap order by
-                  // 3+ places, trust position: gap can freeze for a retired or
-                  // stopped driver while SignalR position continues updating.
+                  // Trust position over a 3+ place contradiction: a stopped driver's gap freezes.
                   const posA = a.position;
                   const posB = b.position;
                   if (
@@ -885,14 +752,11 @@ export function useF1DataSSE({
                   }
                   return gapDiff;
                 }
-                // Same gap bucket (e.g. both "+1 LAP") → fall back to position
                 const posA = a.position;
                 const posB = b.position;
                 if (posA > 0 && posB > 0) return posA - posB;
                 return 0;
               }
-              // One or both missing gap data — use API position so a driver
-              // without a gap reading doesn't drop below everyone who has one.
               const posA = a.position;
               const posB = b.position;
               if (posA > 0 && posB > 0) return posA - posB;
@@ -937,8 +801,6 @@ export function useF1DataSSE({
     }
   }, []);
 
-  // Everything accumulated for one session. A fresh snapshot and a session
-  // reset both start from here; what they clear on top of it differs.
   const clearSessionState = useCallback(() => {
     setDrivers([]);
     driverListRef.current = {};
@@ -949,13 +811,10 @@ export function useF1DataSSE({
     qualifyingPartRef.current = undefined;
   }, []);
 
-  // The one place a frame reaches the UI, whether it was just received or has
-  // been waiting out a broadcast delay.
   const applyFrame = useCallback(
     (frame: { ts: number; event: StreamEventName; raw: string }) => {
       lastAppliedTsRef.current = frame.ts;
 
-      // Proxy signals a session change — clear all accumulated state
       if (frame.event === "reset") {
         console.log("[SSE] Session reset — clearing state");
         clearSessionState();
@@ -968,12 +827,7 @@ export function useF1DataSSE({
       const data: ProxyState = JSON.parse(frame.raw);
 
       if (frame.event === "initial") {
-        // Reset driver-related state so stale entries from a previous session
-        // don't persist. carDataRef (location) is intentionally NOT cleared: if
-        // this is a reconnect mid-session we keep last known positions so the
-        // map doesn't dump everyone to pit lane while waiting for the next
-        // location batch. processData below will overwrite with fresh positions
-        // as soon as they arrive.
+        // Locations are kept on reset, so a mid-session reconnect doesn't dump every car into the pit lane.
         clearSessionState();
       }
 
@@ -982,37 +836,26 @@ export function useF1DataSSE({
     [processData, clearSessionState],
   );
 
-  // Release every frame whose time has come. Called on arrival, so a viewer
-  // with no delay set sees it in the same tick, and on a timer, so a delayed
-  // viewer doesn't need a new frame to arrive before the previous one shows.
   const drainDueFrames = useCallback(() => {
     const delay = delayMsRef.current;
-    // No delay means due on arrival. Going through the clock estimate instead
-    // would cost every frame the network latency it has already spent, which
-    // is the opposite of what this dashboard is for.
+    // No delay: due on arrival, bypassing the clock estimate and its latency.
     const until =
       delay === 0 ? Infinity : serverClockRef.current.now() - delay;
     for (const frame of queueRef.current.drainUpTo(until)) applyFrame(frame);
   }, [applyFrame]);
 
-  // What the last connect() asked the proxy for, so a change of mind can be
-  // told apart from a reconnect.
   const connectedDelayRef = useRef(delayMs);
 
   const connect = useCallback(() => {
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
     }
-    // onerror may already have a reconnect scheduled. Without this, a connect
-    // from the stale watchdog is torn down by that pending one 5 s later.
+    // onerror may have a reconnect pending that would tear this connection down.
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;
     }
 
-    // Bump the epoch before the snapshot arrives, so playback state that keeps
-    // its own clock (the map's GPS buffer) is cleared and re-keys to the
-    // snapshot rather than playing the old live positions against it.
     setStreamEpoch((e) => e + 1);
 
     console.log(`[SSE] Connecting to ${STREAM_URL}/api/sse`);
@@ -1023,9 +866,6 @@ export function useF1DataSSE({
       localStorage.setItem("f1_client_id", clientId);
     }
 
-    // The delay travels with the connection: it decides where in its stored
-    // window the proxy starts this viewer off. Everything after that point is
-    // the same stream every other viewer gets.
     const requestedDelay = delayMsRef.current;
     connectedDelayRef.current = requestedDelay;
     queueRef.current.clear();
@@ -1048,9 +888,6 @@ export function useF1DataSSE({
       }
     };
 
-    // Frames go in the queue and come out when they are due. Arrival time is
-    // only used to keep the stale-connection watchdog honest — the proxy's own
-    // timestamp, carried in the SSE id, is what the delay is measured against.
     const receive =
       (name: StreamEventName) => (message: MessageEvent<string>) => {
         lastSseEventRef.current = Date.now();
@@ -1061,12 +898,7 @@ export function useF1DataSSE({
           console.log(
             `[SSE] Received initial state (${(Date.now() - ts) / 1000}s old)`,
           );
-          // A snapshot replaces the stream it starts, so anything still queued
-          // from before belongs to the old one. And it goes on screen straight
-          // away rather than waiting its turn: the proxy never hands out a
-          // snapshot newer than the delay asked for, so this is the oldest
-          // state available, and holding it back would leave the dashboard
-          // blank while the proxy's window is still filling.
+          // A snapshot replaces the stream and is shown at once: it is never newer than the delay asked for.
           queueRef.current.clear();
           applyFrame({ ts, event: name, raw: message.data });
           return;
@@ -1079,13 +911,11 @@ export function useF1DataSSE({
     eventSource.addEventListener("initial", receive("initial"));
     eventSource.addEventListener("reset", receive("reset"));
     eventSource.addEventListener("update", receive("update"));
-    // Proxy status: not part of the timeline, applied on arrival.
     eventSource.addEventListener("status", (message: MessageEvent<string>) => {
       lastSseEventRef.current = Date.now();
       try {
         applyStatus(JSON.parse(message.data) as ProxyStatus);
       } catch {
-        /* malformed status — the next one will do */
       }
     });
 
@@ -1101,13 +931,9 @@ export function useF1DataSSE({
       }, delay);
     };
 
-    // Stale-connection watchdog — reconnect if the stream goes quiet for too
-    // long. This recovers the case where the EventSource stays "open" but the
-    // proxy's writes buffer on a half-dead socket and never arrive, leaving the
-    // dashboard frozen on stale data until a manual refresh.
     if (staleWatchdogRef.current) clearInterval(staleWatchdogRef.current);
     staleWatchdogRef.current = setInterval(() => {
-      if (eventSourceRef.current !== eventSource) return; // a newer connect owns this
+      if (eventSourceRef.current !== eventSource) return;
       if (Date.now() - lastSseEventRef.current > STALE_EVENT_MS) {
         console.warn(
           `[SSE] No data for ${STALE_EVENT_MS / 1000}s — forcing reconnect`,
@@ -1117,9 +943,6 @@ export function useF1DataSSE({
     }, WATCHDOG_CHECK_MS);
   }, [applyFrame, drainDueFrames, applyStatus]);
 
-  // The proxy is reachable — open the stream, unless the delay this viewer
-  // wants is still being read, in which case opening it is what the effect
-  // below does as soon as it is known.
   const startStream = useCallback(() => {
     if (!readyRef.current) {
       startWhenReadyRef.current = true;
@@ -1128,18 +951,11 @@ export function useF1DataSSE({
     connect();
   }, [connect]);
 
-  // Queued frames fall due whether or not new ones are arriving, so the queue
-  // is checked on a timer too. 10 Hz matches the proxy's flush cadence, which
-  // keeps a delayed viewer on the same rhythm the data was produced in.
   useEffect(() => {
     const interval = setInterval(drainDueFrames, 100);
     return () => clearInterval(interval);
   }, [drainDueFrames]);
 
-  // The proxy picks a viewer's starting point from the delay they connect with,
-  // so changing it means reconnecting — which also discards a queue that was
-  // timed against the old setting. While disconnected there is nothing to do:
-  // the next connect reads the current value anyway.
   useEffect(() => {
     if (!ready) return;
     if (startWhenReadyRef.current) {
@@ -1153,9 +969,6 @@ export function useF1DataSSE({
     connect();
   }, [ready, delayMs, connect]);
 
-  // Whether the delay asked for is actually in force. The proxy keeps a window
-  // of the stream, not all of it, so for the first minute after it starts the
-  // oldest state it can serve may still be younger than the delay.
   useEffect(() => {
     if (delayMs === 0) {
       setDelaySyncing(false);
@@ -1164,10 +977,9 @@ export function useF1DataSSE({
     const check = () => {
       const applied = lastAppliedTsRef.current;
       if (applied === null) {
-        setDelaySyncing(false); // nothing on screen to be behind with
+        setDelaySyncing(false);
         return;
       }
-      // The tolerance absorbs the gap between frames and the clock estimate.
       setDelaySyncing(serverClockRef.current.now() - applied < delayMs - 3000);
     };
     check();
@@ -1175,7 +987,6 @@ export function useF1DataSSE({
     return () => clearInterval(interval);
   }, [delayMs]);
 
-  // Clock extrapolation — ticks every second
   useEffect(() => {
     const updateClock = () => {
       const clock = clockRef.current;
@@ -1192,13 +1003,8 @@ export function useF1DataSSE({
         return;
       }
 
-      // Only extrapolate when the clock is running (red flag / session end sets extrapolating=false)
       if (clock.extrapolating !== false) {
-        // Against the same timeline the data is on, not the wall clock: with a
-        // broadcast delay set, Date.now() would run the countdown at the real
-        // time while the table sits a minute behind it. That is the "clock
-        // live, table behind" mismatch the proxy's delta frames were written
-        // to avoid, and a delay would reintroduce it for free.
+        // Against the data's timeline, not Date.now(): with a delay the clock would run ahead of the table.
         const elapsed = Math.floor(
           (serverClockRef.current.now() -
             delayMsRef.current -
@@ -1218,10 +1024,7 @@ export function useF1DataSSE({
 
       setSessionInfo((prev) => ({ ...prev, remainingTime: formatted }));
 
-      // Session ended: clock at 0:00 and stopped (extrapolating=false means
-      // end-of-session, not a mid-session red flag where remaining > 0).
-      // Skip for Q1/Q2 — the segment ends but the session continues; the proxy
-      // resets track_status to GREEN when the next part starts.
+      // Clock at 0 and stopped = session over, except Q1/Q2 where only the segment ends.
       const qualiPart = qualifyingPartRef.current;
       const isIntermediateQualy = qualiPart !== undefined && qualiPart < 3;
       if (totalSeconds === 0 && clock.extrapolating === false && !isIntermediateQualy) {
@@ -1294,8 +1097,6 @@ export function useF1DataSSE({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fallback status poll. The stream carries every status change; this only
-  // matters for a proxy that doesn't send them (e.g. mid-deploy).
   useEffect(() => {
     const pollStatus = () => {
       fetch(`${PROXY_URL}/status`)

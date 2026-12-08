@@ -1,21 +1,10 @@
-/**
- * Replay of a recorded live session: the messages the official feed sent,
- * played back through the same processor the live client uses, at the pace
- * they arrived. Downstream — SSE, delay buffer, browser — cannot tell it from
- * a live session, which is the point: it doubles as the way to test the live
- * path outside race weekends.
- *
- * Log tag: [Replay]
- */
-
+// Replays a recorded feed session through the same processor as the live client, at its original pace.
+// Downstream it is indistinguishable from live, so it doubles as a test of the live path.
 import * as store from "./session-store.js";
 import { createFeedProcessor, seedState } from "./signalr-processor.js";
 
 const TICK_MS = 100;
-// From shortly before the session goes green, so the grid and the
-// installation laps are there when it does.
 const PRE_START_MS = 2 * 60_000;
-// After the result is confirmed, before looping.
 const POST_FINAL_MS = 60_000;
 const REBUILD_SLICE_MS = 5 * 60_000;
 
@@ -25,29 +14,21 @@ let timer = null;
 let broadcastFn = null;
 let stateRef = null;
 let processor = null;
-let rec = null; // the recordings row being played
-let windowStart = 0; // recorded ms where playback starts
-let windowEnd = 0; // recorded ms where it loops
-let realStart = 0; // Date.now() matching windowStart + elapsed
-let cursor = 0; // recorded ms already applied
-// Why the last attempt did not play a recording, for /health.
+let rec = null;
+let windowStart = 0;
+let windowEnd = 0;
+let realStart = 0;
+let cursor = 0;
 let lastSkipReason = null;
 
-/**
- * Recorded start/end of the part worth watching, or null with a reason.
- *
- * The start needs a snapshot at or before it to rebuild from — the one that
- * covers the session's start, NOT the newest: the live client keeps
- * recording snapshots into a session long after it ended (the feed serves it
- * for hours), and starting from one of those leaves nothing to play.
- */
+// Start from the snapshot covering the session start, not the newest one: the live client keeps
+// recording snapshots into a session long after it ended.
 function playbackWindow(r) {
   const key = r.session_key;
   const end = r.finalised_ts != null ? r.finalised_ts + POST_FINAL_MS : r.last_ts;
   const started = store.firstStatusTs(key, "Started");
   let start = (started ?? r.first_ts) - PRE_START_MS;
   if (!store.getRecordingSnapshot(key, start)) {
-    // Recording began after that point: start at its first snapshot.
     const first = store.getFirstRecordingSnapshotAfter(key, start);
     if (!first) return { reason: `${key}: no snapshot before its end` };
     start = first.ts;
@@ -56,7 +37,6 @@ function playbackWindow(r) {
   return { start, end };
 }
 
-/** The newest recording that can actually be played, with its window. */
 export function bestRecording() {
   const reasons = [];
   for (const candidate of store.usableRecordings()) {
@@ -74,7 +54,6 @@ export function bestRecording() {
   return null;
 }
 
-/** Why the newest recording isn't the one playing, or null. For /health. */
 export function recordingReplayNote() {
   return lastSkipReason;
 }
@@ -83,12 +62,6 @@ function clearState() {
   for (const key of Object.keys(stateRef)) delete stateRef[key];
 }
 
-/**
- * Rebuild the state as it was at recorded time `target`: the newest snapshot
- * before it, then every message since — silently, with GPS frames applied at
- * once. Leaves the processor live (broadcasting, GPS spread over time) and the
- * clock mapped so that `target` is now.
- */
 function rebuildAt(target) {
   processor?.stop();
   clearState();
@@ -103,7 +76,6 @@ function rebuildAt(target) {
   const snapshot = store.getRecordingSnapshot(rec.session_key, target);
   const from = snapshot ? snapshot.ts : rec.first_ts - 1;
   if (snapshot) processor.handleSnapshot(snapshot.data);
-  // In slices: a seek deep into a race would otherwise parse it all at once.
   for (let t = from; t < target; t += REBUILD_SLICE_MS) {
     const upTo = Math.min(t + REBUILD_SLICE_MS, target);
     for (const row of store.getRecordingWindow(rec.session_key, t, upTo)) apply(row);
@@ -115,8 +87,6 @@ function rebuildAt(target) {
 }
 
 function apply(row) {
-  // A reconnect mid-recording stored a fresh snapshot: the live client applied
-  // it as one, so does the replay.
   if (row.topic === "__snapshot") processor.handleSnapshot(row.data);
   else processor.handle(row.topic, row.data, false);
 }
@@ -148,7 +118,6 @@ function loop() {
   startRecordingReplay(broadcast, state);
 }
 
-/** Start from the newest usable recording. Returns false when there is none. */
 export function startRecordingReplay(broadcast, state) {
   if (running) return true;
   const best = bestRecording();
@@ -190,7 +159,6 @@ export function isRecordingReplayRunning() {
   return running;
 }
 
-/** Session key being played, or null. */
 export function recordingReplayKey() {
   return running ? rec.session_key : null;
 }
@@ -207,7 +175,6 @@ export function getRecordingReplayStatus() {
   };
 }
 
-/** Jump to `targetOffsetMs` from the start of the window. */
 export function seekRecordingReplay(targetOffsetMs) {
   if (!running) return false;
   const target = windowStart + Math.min(Math.max(0, targetOffsetMs), windowEnd - windowStart);
