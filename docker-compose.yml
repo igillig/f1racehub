@@ -23,13 +23,12 @@ services:
       - F1_LIVETIMING_TOKEN=${F1_LIVETIMING_TOKEN:-}
       # Team radio transcription. Unset = the clips play with no caption.
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - OPENAI_TRANSCRIBE_MODEL=${OPENAI_TRANSCRIBE_MODEL:-gpt-4o-mini-transcribe}
+      - OPENAI_TRANSCRIBE_MODEL=${OPENAI_TRANSCRIBE_MODEL:-gpt-transcribe}
       - OPENAI_TRANSLATE_MODEL=${OPENAI_TRANSLATE_MODEL:-gpt-4o-mini}
       - RADIO_TRANSCRIBE=${RADIO_TRANSCRIBE:-true}
       - DB_PATH=/app/data/f1-sessions.db
-    # Public resolvers, not the host's: with Tailscale MagicDNS the host's
-    # resolv.conf points at 100.100.100.100, which containers can't reach, and
-    # every lookup failed with EAI_AGAIN (2026-12-04).
+    # Public resolvers, not the host's: a host resolver the containers can't
+    # reach makes every lookup fail with EAI_AGAIN.
     dns:
       - 1.1.1.1
       - 8.8.8.8
