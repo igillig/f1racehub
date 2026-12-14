@@ -1,3 +1,5 @@
+import zlib from "zlib";
+
 export function ensureTimingEntry(state, driverNum) {
   if (!state.timing) state.timing = {};
   if (!state.timing[driverNum]) {
@@ -32,37 +34,6 @@ export function ensureTimingEntry(state, driverNum) {
   return state.timing[driverNum];
 }
 
-export function updateBestLap(entry, lapDuration, isPitOutLap) {
-  if (!lapDuration || isPitOutLap) return false;
-  if (!entry.best_lap || lapDuration < entry.best_lap) {
-    entry.best_lap = lapDuration;
-    return true;
-  }
-  return false;
-}
-
-export function flagToTrackStatus(flag) {
-  const f = (flag || "").toUpperCase();
-  if (f === "GREEN" || f === "CLEAR") return "GREEN";
-  if (f === "YELLOW" || f === "DOUBLE YELLOW") return "YELLOW";
-  if (f === "RED") return "RED";
-  if (f === "CHEQUERED") return "CHEQUERED";
-  return null;
-}
-
-export function detectSafetyCar(message) {
-  if (!message) return null;
-  if (message.includes("VIRTUAL SAFETY CAR")) {
-    if (message.includes("ENDING")) return null;
-    return "VSC";
-  }
-  if (message.includes("SAFETY CAR")) {
-    if (message.includes("ENDING")) return null;
-    return "SC";
-  }
-  return null;
-}
-
 // state.location keeps only the newest fix; queue them so the map doesn't interpolate across holes.
 const LOCATION_QUEUE_MAX = 12;
 
@@ -77,22 +48,6 @@ export function queueLocationFix(state, num, x, y, t) {
   if (queue.length > LOCATION_QUEUE_MAX) {
     queue.splice(0, queue.length - LOCATION_QUEUE_MAX);
   }
-}
-
-// OpenF1 sends null for the first minisector of S1: a hole means no news, not "not driven".
-export function mergeSegments(existing, incoming) {
-  if (!Array.isArray(incoming) || incoming.length === 0) return existing;
-  const merged = Array.isArray(existing) ? existing.slice() : [];
-  merged.length = incoming.length;
-  for (let i = 0; i < incoming.length; i++) {
-    const value = incoming[i];
-    if (value == null) {
-      if (merged[i] == null) merged[i] = 0;
-    } else {
-      merged[i] = value;
-    }
-  }
-  return merged;
 }
 
 // team_radio survives a session change; 10 min of slack keeps installation-lap chatter.
@@ -115,4 +70,14 @@ export function toUtcISO(value) {
   if (typeof value !== "string" || value === "") return value;
   if (/(?:Z|[+-]\d{2}:?\d{2})$/.test(value)) return value;
   return `${value}Z`;
+}
+
+// Position.z and CarData.z arrive as base64 deflate-raw JSON.
+export function decodeFeedPayload(data) {
+  try {
+    const raw = typeof data === "string" ? data : JSON.stringify(data);
+    return JSON.parse(zlib.inflateRawSync(Buffer.from(raw, "base64")).toString("utf8"));
+  } catch {
+    return typeof data === "object" ? data : null;
+  }
 }

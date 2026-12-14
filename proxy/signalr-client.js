@@ -46,7 +46,7 @@ const RECORD_ONLY_TOPICS = [
   "PitStop",
 ];
 
-const SUBSCRIBE_TOPICS = [
+export const SUBSCRIBE_TOPICS = [
   "TimingData",
   "TimingStats",
   "TrackStatus",

@@ -1,7 +1,7 @@
 // Feed messages in, OpenF1-shaped state out. One processor per consumer (live client, replay),
 // so a replay's SessionInfo never leaks into the live client's idea of what is on air.
-import zlib from "zlib";
 import {
+  decodeFeedPayload,
   ensureTimingEntry,
   queueLocationFix,
   pruneStaleRadios,
@@ -734,15 +734,7 @@ export function createFeedProcessor({
   function processCarData(data) {
     if (!currentStateRef) return;
 
-    let payload;
-    try {
-      const raw = typeof data === "string" ? data : JSON.stringify(data);
-      const buf = Buffer.from(raw, "base64");
-      const inflated = zlib.inflateRawSync(buf);
-      payload = JSON.parse(inflated.toString("utf8"));
-    } catch {
-      payload = typeof data === "object" ? data : null;
-    }
+    const payload = decodeFeedPayload(data);
     if (!payload?.Entries) return;
 
     if (!currentStateRef.car_data) currentStateRef.car_data = {};
@@ -783,15 +775,7 @@ export function createFeedProcessor({
   function processPosition(data) {
     if (!currentStateRef) return;
 
-    let payload;
-    try {
-      const raw = typeof data === "string" ? data : JSON.stringify(data);
-      const buf = Buffer.from(raw, "base64");
-      const inflated = zlib.inflateRawSync(buf);
-      payload = JSON.parse(inflated.toString("utf8"));
-    } catch {
-      payload = typeof data === "object" ? data : null;
-    }
+    const payload = decodeFeedPayload(data);
 
     if (!payload?.Position) return;
 

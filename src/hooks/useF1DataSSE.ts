@@ -212,13 +212,9 @@ export function useF1DataSSE({
 
   const qualifyingPartRef = useRef<number | undefined>(undefined);
 
-  const signalrOwnsPositionRef = useRef(false);
-
   const applyStatus = useCallback((data: ProxyStatus) => {
     if (data.mode) setProxyMode(data.mode);
-    const signalrLive = data.mode === "signalr-live";
-    signalrOwnsPositionRef.current = signalrLive && data.signalrRunning === true;
-    setSignalrDegraded(signalrLive && data.signalrRunning === false);
+    setSignalrDegraded(data.mode === "signalr-live" && data.signalrRunning === false);
     if (typeof data.viewers === "number") setViewers(Math.max(1, data.viewers));
   }, []);
 
@@ -442,7 +438,7 @@ export function useF1DataSSE({
         }
       });
       const sessionFastest = sessionFastestLapRef.current;
-      // Replay lap times are OpenF1 floats: compare with a margin.
+      // Lap times are floats: compare with a margin.
       const sameLap = (a: unknown, b: number) =>
         typeof a === "number" && a > 0 && Math.abs(a - b) < 0.0005;
 
@@ -717,7 +713,6 @@ export function useF1DataSSE({
               if (timeB === Infinity) return -1;
               return timeA - timeB;
             } else {
-              // Without the live feed (replay), sort by gap: OpenF1 positions only fire on changes and lag.
               const parseGap = (g: string) => {
                 if (!g) return 0;
                 if (g.toUpperCase().includes("LAP")) {
@@ -729,40 +724,12 @@ export function useF1DataSSE({
               };
 
               // Gaps drift from the running order under VSC and pit stops; the feed's position doesn't.
-              if (signalrOwnsPositionRef.current && a.position > 0 && b.position > 0) {
-                if (a.position !== b.position) return a.position - b.position;
-                return parseGap(a.gap) - parseGap(b.gap);
-              }
-
-              const aHasGap = a.gap !== "" || a.position === 1;
-              const bHasGap = b.gap !== "" || b.position === 1;
-              if (aHasGap && bHasGap) {
-                const gapDiff = parseGap(a.gap) - parseGap(b.gap);
-                if (gapDiff !== 0) {
-                  // Trust position over a 3+ place contradiction: a stopped driver's gap freezes.
-                  const posA = a.position;
-                  const posB = b.position;
-                  if (
-                    posA > 0 &&
-                    posB > 0 &&
-                    Math.sign(gapDiff) !== Math.sign(posA - posB) &&
-                    Math.abs(posA - posB) >= 3
-                  ) {
-                    return posA - posB;
-                  }
-                  return gapDiff;
-                }
-                const posA = a.position;
-                const posB = b.position;
-                if (posA > 0 && posB > 0) return posA - posB;
-                return 0;
-              }
               const posA = a.position;
               const posB = b.position;
-              if (posA > 0 && posB > 0) return posA - posB;
-              if (posA > 0) return -1;
-              if (posB > 0) return 1;
-              return 0;
+              if (posA > 0 && posB > 0 && posA !== posB) return posA - posB;
+              if (posA > 0 && !(posB > 0)) return -1;
+              if (posB > 0 && !(posA > 0)) return 1;
+              return parseGap(a.gap) - parseGap(b.gap);
             }
           });
 

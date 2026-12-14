@@ -20,22 +20,6 @@ export function getDB() {
     try { db.pragma("wal_checkpoint(PASSIVE)"); } catch { }
   }, 5 * 60 * 1000).unref();
   db.exec(`
-    CREATE TABLE IF NOT EXISTS sessions (
-      session_key INTEGER PRIMARY KEY,
-      date_start TEXT NOT NULL,
-      date_end TEXT,
-      payload TEXT NOT NULL,
-      complete INTEGER NOT NULL DEFAULT 0,
-      downloaded_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS session_topics (
-      session_key INTEGER NOT NULL,
-      topic TEXT NOT NULL,
-      row_count INTEGER NOT NULL DEFAULT 0,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT,
-      PRIMARY KEY (session_key, topic)
-    );
     CREATE TABLE IF NOT EXISTS session_events (
       session_key INTEGER NOT NULL,
       topic TEXT NOT NULL,
@@ -48,8 +32,7 @@ export function getDB() {
     CREATE INDEX IF NOT EXISTS idx_events_time
       ON session_events (session_key, ts);
     -- One row per session recorded from the live feed (rows "signalr:*" in
-    -- session_events). Independent of the OpenF1 \`sessions\` table: the
-    -- replay of a recording needs nothing from OpenF1.
+    -- session_events).
     CREATE TABLE IF NOT EXISTS recordings (
       session_key INTEGER PRIMARY KEY,
       name TEXT,
@@ -66,7 +49,7 @@ export function getDB() {
     );
     -- Last good OpenF1 REST bodies, keyed by path+query, so a restarted proxy
     -- can still answer while OpenF1 is down or locked (401 during sessions).
-    -- Pruned by pruneOpenF1Cache, not by the session retention.
+    -- Pruned by pruneOpenF1Cache, not by the recording retention.
     CREATE TABLE IF NOT EXISTS openf1_cache (
       key TEXT PRIMARY KEY,
       pathname TEXT NOT NULL,
@@ -76,7 +59,7 @@ export function getDB() {
     CREATE INDEX IF NOT EXISTS idx_openf1_cache_path
       ON openf1_cache (pathname, ts DESC);
     -- Speech-to-text per team radio clip, keyed by URL so a replay loop or a
-    -- restart never pays twice. Not touched by the session retention.
+    -- restart never pays twice. Not touched by the recording retention.
     CREATE TABLE IF NOT EXISTS radio_transcripts (
       url TEXT PRIMARY KEY,
       session_key INTEGER,
@@ -99,167 +82,31 @@ export function getDB() {
     db.exec(`ALTER TABLE radio_transcripts ADD COLUMN text_es TEXT`);
   if (!radioCols.includes("segments"))
     db.exec(`ALTER TABLE radio_transcripts ADD COLUMN segments TEXT`);
+  const recordingCols = db
+    .prepare(`PRAGMA table_info(recordings)`)
+    .all()
+    .map((c) => c.name);
+  // 'live' = recorded from the feed, 'archive' = replaced by F1's static archive.
+  if (!recordingCols.includes("source"))
+    db.exec(`ALTER TABLE recordings ADD COLUMN source TEXT NOT NULL DEFAULT 'live'`);
+  dropOpenF1Archive(db);
   console.log(`[session-db] SQLite open at ${DB_PATH}`);
   return db;
 }
 
-export function getSessionMeta(sessionKey) {
-  const row = getDB()
-    .prepare(`SELECT * FROM sessions WHERE session_key = ?`)
-    .get(sessionKey);
-  if (!row) return null;
-  return { ...row, payload: JSON.parse(row.payload) };
-}
-
-export function upsertSessionMeta(session) {
-  getDB()
-    .prepare(
-      `INSERT INTO sessions (session_key, date_start, date_end, payload, complete)
-       VALUES (?, ?, ?, ?, 0)
-       ON CONFLICT(session_key) DO UPDATE SET
-         date_start = excluded.date_start,
-         date_end = excluded.date_end,
-         payload = excluded.payload`,
-    )
-    .run(
-      session.session_key,
-      session.date_start,
-      session.date_end || null,
-      JSON.stringify(session),
-    );
-}
-
-export function markComplete(sessionKey) {
-  getDB()
-    .prepare(
-      `UPDATE sessions SET complete = 1, downloaded_at = ? WHERE session_key = ?`,
-    )
-    .run(new Date().toISOString(), sessionKey);
-}
-
-export function isComplete(sessionKey) {
-  const row = getDB()
-    .prepare(`SELECT complete FROM sessions WHERE session_key = ?`)
-    .get(sessionKey);
-  return row?.complete === 1;
-}
-
-export function replaceTopic(sessionKey, topic, rows, dateField) {
-  const database = getDB();
-  const del = database.prepare(
-    `DELETE FROM session_events WHERE session_key = ? AND topic = ?`,
-  );
-  const ins = database.prepare(
-    `INSERT INTO session_events (session_key, topic, ts, payload) VALUES (?, ?, ?, ?)`,
-  );
-  const upsertTopic = database.prepare(
-    `INSERT INTO session_topics (session_key, topic, row_count, attempts, updated_at)
-     VALUES (?, ?, ?, 1, ?)
-     ON CONFLICT(session_key, topic) DO UPDATE SET
-       row_count = excluded.row_count,
-       attempts = attempts + 1,
-       updated_at = excluded.updated_at`,
-  );
-  database.transaction(() => {
-    del.run(sessionKey, topic);
-    for (const row of rows) {
-      const raw = dateField ? row[dateField] : null;
-      const ts = raw ? Date.parse(raw) : null;
-      ins.run(sessionKey, topic, Number.isFinite(ts) ? ts : null, JSON.stringify(row));
-    }
-    upsertTopic.run(sessionKey, topic, rows.length, new Date().toISOString());
-  })();
-}
-
-export function getTopicRows(sessionKey, topic) {
-  return getDB()
-    .prepare(
-      `SELECT payload FROM session_events
-       WHERE session_key = ? AND topic = ?
-       ORDER BY ts ASC`,
-    )
-    .all(sessionKey, topic)
-    .map((r) => JSON.parse(r.payload));
-}
-
-export function getTopicWindow(sessionKey, topic, start, end) {
-  const s = start instanceof Date ? start.getTime() : start;
-  const e = end instanceof Date ? end.getTime() : end;
-  return getDB()
-    .prepare(
-      `SELECT payload FROM session_events
-       WHERE session_key = ? AND topic = ? AND ts >= ? AND ts < ?
-       ORDER BY ts ASC`,
-    )
-    .all(sessionKey, topic, s, e)
-    .map((r) => JSON.parse(r.payload));
-}
-
-export function getTopicTimeBounds(sessionKey, topic) {
-  return getDB()
-    .prepare(
-      `SELECT MIN(ts) AS min, MAX(ts) AS max, COUNT(*) AS count
-       FROM session_events
-       WHERE session_key = ? AND topic = ? AND ts IS NOT NULL`,
-    )
-    .get(sessionKey, topic);
-}
-
-export function getTopicStatus(sessionKey) {
-  return getDB()
-    .prepare(`SELECT * FROM session_topics WHERE session_key = ?`)
-    .all(sessionKey);
-}
-
-export function deleteSession(sessionKey) {
-  const database = getDB();
-  database.transaction(() => {
-    database
-      .prepare(
-        `DELETE FROM session_events WHERE session_key = ? AND topic NOT LIKE 'signalr:%'`,
-      )
-      .run(sessionKey);
-    database
-      .prepare(`DELETE FROM session_topics WHERE session_key = ?`)
-      .run(sessionKey);
-    database
-      .prepare(`DELETE FROM sessions WHERE session_key = ?`)
-      .run(sessionKey);
-  })();
-}
-
-export function listSessions() {
-  return getDB()
-    .prepare(`SELECT * FROM sessions ORDER BY date_start DESC`)
-    .all()
-    .map((r) => ({ ...r, payload: JSON.parse(r.payload) }));
-}
-
-export function pruneSessions(keep = 3) {
-  const sessions = listSessions();
-  const complete = sessions.filter((s) => s.complete === 1);
-  const toDelete = [
-    ...complete.slice(keep),
-    ...sessions.filter(
-      (s) =>
-        s.complete !== 1 &&
-        complete.length > 0 &&
-        s.date_start < complete[0].date_start,
-    ),
-  ];
-  for (const s of toDelete) {
-    console.log(
-      `[session-db] Pruning session ${s.session_key} (${s.payload.session_name} ${s.payload.location}, ${s.date_start?.slice(0, 10)})`,
-    );
-    deleteSession(s.session_key);
-  }
-  if (toDelete.length > 0) getDB().exec("VACUUM");
-  return toDelete.length;
-}
-
-export function newestCompleteSession() {
-  const sessions = listSessions();
-  return sessions.find((s) => s.complete === 1) || null;
+// Databases from before the replay ran only on feed recordings still hold the OpenF1 session archive.
+function dropOpenF1Archive(database) {
+  const legacy = database
+    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`)
+    .get();
+  if (!legacy) return;
+  const rows = database
+    .prepare(`DELETE FROM session_events WHERE topic NOT LIKE 'signalr:%'`)
+    .run().changes;
+  database.exec(`DROP TABLE sessions; DROP TABLE IF EXISTS session_topics;`);
+  database.exec("VACUUM");
+  database.pragma("wal_checkpoint(TRUNCATE)");
+  console.log(`[session-db] Dropped the OpenF1 session archive (${rows} rows)`);
 }
 
 const RECORDING_PREFIX = "signalr:";
@@ -440,15 +287,6 @@ export function firstStatusTs(sessionKey, status) {
   return row?.ts ?? null;
 }
 
-export function recordingsWithoutSnapshot() {
-  return stmt(
-    `SELECT session_key, MIN(ts) AS first_ts, MAX(ts) AS last_ts
-     FROM session_events WHERE topic LIKE 'signalr:%'
-     GROUP BY session_key
-     HAVING SUM(topic = '${SNAPSHOT_TOPIC}') = 0`,
-  ).all();
-}
-
 export function getRecordedTopic(sessionKey, topic) {
   return stmt(
     `SELECT ts, payload FROM session_events
@@ -458,27 +296,42 @@ export function getRecordedTopic(sessionKey, topic) {
     .map((r) => ({ ts: r.ts, data: JSON.parse(r.payload) }));
 }
 
-export function insertRecordedRow(sessionKey, topic, ts, data) {
-  stmt(
-    `INSERT INTO session_events (session_key, topic, ts, payload) VALUES (?, ?, ?, ?)`,
-  ).run(sessionKey, `${RECORDING_PREFIX}${topic}`, ts, JSON.stringify(data));
-}
-
-export function pruneRecordings(keep = 6) {
-  const doomed = listRecordings().slice(keep);
+export function pruneRecordings(maxAgeMs) {
+  const cutoff = Date.now() - maxAgeMs;
+  const doomed = listRecordings().filter(
+    (r) => (Date.parse(r.date_start ?? "") || r.first_ts || 0) < cutoff,
+  );
   const database = getDB();
   for (const rec of doomed) {
     console.log(
       `[session-db] Pruning recording ${rec.session_key} (${rec.name ?? "?"} ${rec.location ?? ""}, ${rec.date_start?.slice(0, 10) ?? "?"})`,
     );
     database.transaction(() => {
-      database
-        .prepare(`DELETE FROM session_events WHERE session_key = ? AND topic LIKE 'signalr:%'`)
-        .run(rec.session_key);
-      database.prepare(`DELETE FROM recordings WHERE session_key = ?`).run(rec.session_key);
+      stmt(`DELETE FROM session_events WHERE session_key = ?`).run(rec.session_key);
+      stmt(`DELETE FROM recordings WHERE session_key = ?`).run(rec.session_key);
     })();
   }
   return doomed.length;
+}
+
+// rows: [ts, topic, payloadJSON] without the "signalr:" prefix. One transaction: a reader never
+// sees half a session.
+export function replaceRecording(sessionKey, { meta, snapshot, snapshotTs, rows, lastTs, finalisedTs }) {
+  const insert = stmt(
+    `INSERT INTO session_events (session_key, topic, ts, payload) VALUES (?, ?, ?, ?)`,
+  );
+  getDB().transaction(() => {
+    stmt(`DELETE FROM session_events WHERE session_key = ?`).run(sessionKey);
+    insert.run(sessionKey, SNAPSHOT_TOPIC, snapshotTs, snapshot);
+    for (const [ts, topic, payload] of rows) {
+      insert.run(sessionKey, `${RECORDING_PREFIX}${topic}`, ts, payload);
+    }
+    upsertRecording(sessionKey, meta);
+    stmt(
+      `UPDATE recordings SET first_ts = ?, last_ts = ?, finalised_ts = ?, has_snapshot = 1,
+         source = 'archive' WHERE session_key = ?`,
+    ).run(snapshotTs, lastTs, finalisedTs, sessionKey);
+  })();
 }
 
 export function getRadioTranscript(url) {

@@ -46,15 +46,16 @@ Browser (Next.js 14)
                  ├─ signalr-client.js     feed oficial de la F1: única fuente en vivo; graba todo
                  │    └─ signalr-processor.js   mensaje del feed → estado (vivo y replay)
                  ├─ radio-transcriber.js  radio → texto (OpenAI) con cache en SQLite
-                 └─ replay.js             demo cuando no hay sesión al aire
-                      ├─ signalr-replay.js      reproduce una grabación del feed
-                      ├─ session-store.js       archivo SQLite
-                      └─ session-downloader.js  archivo de respaldo desde OpenF1
+                 ├─ replay.js             demo: reproduce una grabación del feed
+                 ├─ static-archive.js     archivo oficial de la F1: reemplaza grabaciones y completa la temporada
+                 ├─ circuit-map.js        trazado de circuitos que multiviewer no tiene, desde el GPS grabado
+                 └─ session-store.js      SQLite: grabaciones, caches y transcripciones
 ```
 
 - El proxy normaliza todo en **un único stream SSE** compartido. El frontend nunca habla directamente con las APIs de la F1.
 - **En vivo** todo sale de SignalR: tiempos, mini-sectores, neumáticos, banderas, reloj, GPS, telemetría, radios y clima.
-- **Fuera de sesión**, el demo reproduce la última sesión **grabada del propio feed** por el mismo procesador que usa el vivo, al ritmo original. Si no hay grabación, usa el archivo de OpenF1.
+- **Fuera de sesión**, el demo reproduce la última sesión **grabada del propio feed** por el mismo procesador que usa el vivo, al ritmo original.
+- **Archivo**: se guarda una temporada (13 meses, ~2 GB). Cuando la F1 publica una sesión en su archivo oficial, reemplaza a la grabada en vivo, y las sesiones que faltan se bajan de ahí.
 - El proxy le pregunta al feed cada minuto si hay sesión al aire y pasa solo de demo a vivo y de vuelta.
 - El retraso de transmisión ocurre **en el browser**: el proxy manda un solo stream, y cada cliente retiene los frames el tiempo que eligió. Al conectarse, el proxy le entrega el estado de ese momento pasado, no el presente.
 
@@ -76,7 +77,7 @@ npm install
 npm run dev
 ```
 
-Abrir http://localhost:3000. Sin credenciales de F1 el proxy arranca en modo demo, que alcanza para desarrollar la UI.
+Abrir http://localhost:3000. El demo reproduce las sesiones guardadas en `proxy/data/f1-sessions.db`. Una base nueva no tiene ninguna: con una cuenta de F1, `node scripts/import-archive.js <session_key>` (desde `proxy/`) trae una del archivo oficial, y el proxy completa la temporada solo si `ARCHIVE_SYNC` no está en `false`.
 
 ### Docker Compose
 
@@ -119,8 +120,9 @@ El compose usa una red externa `apps` (`docker network create apps` la primera v
 | `OPENAI_API_KEY` | Habilita la transcripción de radios. Sin key, los clips se muestran sin texto. |
 | `OPENAI_TRANSCRIBE_MODEL` / `OPENAI_TRANSLATE_MODEL` | Modelos de transcripción y traducción (default `gpt-transcribe` / `gpt-4o-mini`). |
 | `RADIO_TRANSCRIBE` | `false` apaga la transcripción sin sacar la key. |
-| `REPLAY_SESSION_KEY` | Sesión de OpenF1 a usar como demo de respaldo. |
 | `DB_PATH` | Ruta del SQLite (default `proxy/data/f1-sessions.db`). |
+| `RECORDING_RETENTION_DAYS` | Días de sesiones guardadas (default 395). |
+| `ARCHIVE_SYNC` | `false` desactiva la descarga automática del archivo oficial (~2 GB por temporada). |
 
 El detalle de cada una está en los `.env.example`.
 
@@ -131,8 +133,9 @@ El detalle de cada una está en los `.env.example`.
 | `GET /api/sse?delay=<ms>` | Stream de estado. `delay` define desde qué momento empieza. |
 | `GET /api/state` | Estado actual completo. |
 | `GET /status` | Modo del proxy y espectadores (liviano). |
-| `GET /health` | Diagnóstico: fuentes, sesión, archivo, transcripción. |
-| `GET /replay/status`, `POST /replay/seek` | Posición del demo y salto a un instante. |
+| `GET /health` | Diagnóstico: fuentes, sesión, grabaciones, transcripción. |
+| `GET /replay/status`, `POST /replay/seek` | Posición del demo y salto a un instante (solo desarrollo). |
+| `GET /replay/recordings`, `POST /replay/select` | Sesiones reproducibles y cambio de la que pasa el demo (solo desarrollo). |
 | `GET /api/{sessions,meetings,drivers,championship_*}` | Passthrough a OpenF1 con cache persistido (OpenF1 rechaza pedidos durante las sesiones en vivo). |
 
 ## Scripts
@@ -143,20 +146,20 @@ El detalle de cada una está en los `.env.example`.
 | `npm run dev` / `npm start` | `proxy/` | Proxy con o sin recarga automática |
 | `node scripts/f1-login.js` | `proxy/` | Prueba el login con la cuenta de F1 |
 | `node scripts/verify-replay.js [key]` | `proxy/` | Pasa una grabación entera por el procesador y muestra el estado |
-| `node scripts/backfill-recordings.js` | `proxy/` | Completa grabaciones viejas que no tienen snapshot inicial |
+| `node scripts/import-archive.js [key]` | `proxy/` | Trae del archivo oficial una sesión, o sin `key` todas las de la ventana de retención |
 
 ## Tecnologías
 
 **Frontend**: Next.js 14 (App Router), React 18, TypeScript estricto, Tailwind CSS, componentes al estilo shadcn/ui, Framer Motion, lucide-react, react-joyride y las fuentes Formula1 Display.
 
-**Proxy**: Node.js 20 (ES modules), `ws` para el WebSocket de SignalR, `better-sqlite3` para grabaciones, archivo, caches y transcripciones, y la API de OpenAI para speech-to-text y traducción.
+**Proxy**: Node.js 20 (ES modules), `ws` para el WebSocket de SignalR, `better-sqlite3` para grabaciones, caches y transcripciones, y la API de OpenAI para speech-to-text y traducción.
 
 **Infra**: Docker Compose y GitHub Actions. Solo las ramas `release/*` disparan un deploy.
 
 ## Fuentes de datos
 
-- **Feed oficial de la F1** (`livetiming.formula1.com/signalrcore`): datos por evento con ~200 ms de latencia. Requiere iniciar sesión con una cuenta de F1, y los datos de GPS y telemetría requieren además una suscripción a F1 TV.
-- **[OpenF1](https://openf1.org)**, solo su REST gratuita: calendario, campeonato y el archivo de respaldo del demo. Durante una sesión en vivo OpenF1 rechaza los pedidos anónimos, así que el proxy sirve su última copia cacheada.
+- **Feed oficial de la F1** (`livetiming.formula1.com/signalrcore`): datos por evento con ~200 ms de latencia. Requiere iniciar sesión con una cuenta de F1, y los datos de GPS y telemetría requieren además una suscripción a F1 TV. Su archivo estático (`/static`) guarda la transmisión completa de cada sesión terminada.
+- **[OpenF1](https://openf1.org)**, solo su REST gratuita: calendario y campeonato, que el feed no trae. Durante una sesión en vivo OpenF1 rechaza los pedidos anónimos, así que el proxy sirve su última copia cacheada.
 
 ## Apoyar el proyecto
 

@@ -4,21 +4,15 @@ import {
   startReplay,
   stopReplay,
   isReplayRunning,
-  isReplayUsingDB,
   getReplayStatus,
   seekReplay,
-  getReplaySource,
   replayHasNewerSource,
-  recordingReplayNote,
+  replayNote,
+  listReplayable,
+  pinReplay,
 } from "./replay.js";
-import { backfillRecordingSnapshots } from "./recordings.js";
 import { hasF1Credentials, f1AuthStatus } from "./f1-auth.js";
 import {
-  ensureLatestSessionArchived,
-  isArchiveDownloading,
-} from "./session-downloader.js";
-import {
-  listSessions,
   countRadioTranscripts,
   readOpenF1Cache,
   readOpenF1CacheNewestForPath,
@@ -34,6 +28,7 @@ import {
   resetTranscriptionCache,
 } from "./radio-transcriber.js";
 import { getCircuitMap } from "./circuit-map.js";
+import { syncStaticArchive, archiveSyncStatus } from "./static-archive.js";
 import {
   startSignalR,
   stopSignalR,
@@ -429,8 +424,12 @@ async function checkLiveSourceIdle() {
 
 setInterval(checkLiveSourceIdle, LIVE_IDLE_CHECK_MS).unref();
 
-const ARCHIVE_CHECK_INTERVAL_MS = 10 * 60_000;
-const ARCHIVE_FIRST_CHECK_DELAY_MS = 5 * 60_000;
+const MAINTENANCE_INTERVAL_MS = 10 * 60_000;
+const MAINTENANCE_FIRST_DELAY_MS = 5 * 60_000;
+// A year of sessions plus a margin, so last year's edition of a GP stays until this year's is in.
+const RECORDING_RETENTION_MS =
+  (Number(process.env.RECORDING_RETENTION_DAYS) || 395) * 24 * 60 * 60_000;
+const ARCHIVE_SYNC = process.env.ARCHIVE_SYNC !== "false";
 
 function restartReplay(reason) {
   console.log(`[proxy] ${reason} — restarting replay`);
@@ -443,32 +442,30 @@ function switchToNewerRecording() {
   if (replayHasNewerSource()) restartReplay("Newer live-feed recording available");
 }
 
-async function maintainSessionArchive() {
+function maintainStore() {
   try {
-    await ensureLatestSessionArchived({
-      onNewSessionReady: (session) => {
-        if (!isReplayRunning()) return;
-        if (getReplaySource() === "signalr-recording") return;
-        const alreadyOnIt =
-          currentState.session?.session_key === session.session_key &&
-          isReplayUsingDB();
-        if (alreadyOnIt) return;
-        restartReplay(`Session ${session.session_key} archived`);
-      },
-    });
-  } catch (err) {
-    console.error("[proxy] Archive maintenance error:", err.message);
-  }
-  try {
-    await backfillRecordingSnapshots();
     const trimmed = trimRecordingTails(RECORD_AFTER_FINAL_MS);
     if (trimmed > 0)
       console.log(`[proxy] Trimmed ${trimmed} row(s) recorded after their session ended`);
-    const dropped = pruneRecordings();
+    const dropped = pruneRecordings(RECORDING_RETENTION_MS);
     if (dropped > 0) console.log(`[proxy] Pruned ${dropped} old recording(s)`);
     switchToNewerRecording();
   } catch (err) {
     console.warn(`[proxy] Recording maintenance failed: ${err.message}`);
+  }
+  if (ARCHIVE_SYNC && hasF1Credentials() && !aLiveSourceIsUp()) {
+    syncStaticArchive({
+      retentionMs: RECORDING_RETENTION_MS,
+      shouldStop: aLiveSourceIsUp,
+      onImported: (key) => {
+        if (aLiveSourceIsUp()) return;
+        // An empty store had the replay waiting on its retry backoff: start it now.
+        if (!isReplayRunning()) startReplaySupervised();
+        else if (getReplayStatus()?.sessionKey === key)
+          restartReplay(`Recording ${key} replaced by F1's archive`);
+        else switchToNewerRecording();
+      },
+    });
   }
   try {
     const dropped = pruneOpenF1Cache();
@@ -480,9 +477,9 @@ async function maintainSessionArchive() {
 }
 
 setTimeout(() => {
-  maintainSessionArchive();
-  setInterval(maintainSessionArchive, ARCHIVE_CHECK_INTERVAL_MS);
-}, ARCHIVE_FIRST_CHECK_DELAY_MS);
+  maintainStore();
+  setInterval(maintainStore, MAINTENANCE_INTERVAL_MS);
+}, MAINTENANCE_FIRST_DELAY_MS);
 
 function startSessionWatchdog() {
   if (sessionWatchdog) return;
@@ -512,10 +509,10 @@ function transcriptionHealth() {
 
 function archiveHealth() {
   const base = {
-    downloading: isArchiveDownloading(),
-    replayFromDB: isReplayUsingDB(),
-    replaySource: getReplaySource(),
-    recordingNote: recordingReplayNote(),
+    replaying: getReplayStatus()?.sessionKey ?? null,
+    recordingNote: replayNote(),
+    sync: ARCHIVE_SYNC ? archiveSyncStatus() : "disabled",
+    retentionDays: Math.round(RECORDING_RETENTION_MS / 86_400_000),
   };
   try {
     return {
@@ -524,20 +521,15 @@ function archiveHealth() {
         key: r.session_key,
         name: `${r.name ?? "?"} ${r.location ?? ""}`.trim(),
         date: r.date_start?.slice(0, 10),
+        source: r.source,
         snapshot: r.has_snapshot === 1,
         finalised: r.finalised_ts != null,
         minutes: r.first_ts && r.last_ts ? Math.round((r.last_ts - r.first_ts) / 60000) : 0,
       })),
-      sessions: listSessions().map((s) => ({
-        key: s.session_key,
-        name: `${s.payload.session_name} ${s.payload.location}`,
-        date: s.date_start?.slice(0, 10),
-        complete: s.complete === 1,
-      })),
     };
   } catch (err) {
     console.error("[proxy] Archive unreadable for /health:", err.message);
-    return { ...base, sessions: [], error: err.message };
+    return { ...base, recordings: [], error: err.message };
   }
 }
 
@@ -760,11 +752,8 @@ const handleRequest = async (req, res) => {
     return;
   }
 
-  if (
-    (reqUrl.pathname === "/replay/status" ||
-      reqUrl.pathname === "/replay/seek") &&
-    process.env.NODE_ENV === "production"
-  ) {
+  // Dev only: seeking or switching the replay moves it for every viewer.
+  if (reqUrl.pathname.startsWith("/replay/") && process.env.NODE_ENV === "production") {
     res.writeHead(403, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "Not available in production" }));
     return;
@@ -774,6 +763,35 @@ const handleRequest = async (req, res) => {
     const status = getReplayStatus();
     res.writeHead(status ? 200 : 404, { "Content-Type": "application/json" });
     res.end(JSON.stringify(status || { error: "Replay not running" }));
+    return;
+  }
+
+  if (req.method === "GET" && reqUrl.pathname === "/replay/recordings") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(listReplayable()));
+    return;
+  }
+
+  if (req.method === "POST" && reqUrl.pathname === "/replay/select") {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      try {
+        const { sessionKey } = JSON.parse(body);
+        if (!listReplayable().some((r) => r.sessionKey === sessionKey)) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: `no playable recording ${sessionKey}` }));
+          return;
+        }
+        pinReplay(sessionKey);
+        if (isReplayRunning()) restartReplay(`Replay switched to ${sessionKey}`);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
     return;
   }
 
@@ -949,10 +967,6 @@ server.listen(PORT, async () => {
       `[proxy] PROXY_MODE=${PROXY_MODE} no longer exists (paid OpenF1 tier removed) — running as auto`,
     );
   }
-
-  backfillRecordingSnapshots()
-    .then(switchToNewerRecording)
-    .catch((err) => console.warn(`[proxy] Recording backfill failed: ${err.message}`));
 
   if (PROXY_MODE === "replay") {
     console.log("[proxy] Override: replay...");

@@ -14,7 +14,6 @@ services:
     environment:
       - PORT=4000
       - PROXY_MODE=${PROXY_MODE:-auto}
-      - REPLAY_SESSION_KEY=${REPLAY_SESSION_KEY}
       - NODE_ENV=${NODE_ENV:-production}
       # F1 account: the proxy signs in and renews the feed token by itself.
       # F1_LIVETIMING_TOKEN (copied from a browser) is only the fallback.
@@ -27,6 +26,9 @@ services:
       - OPENAI_TRANSLATE_MODEL=${OPENAI_TRANSLATE_MODEL:-gpt-4o-mini}
       - RADIO_TRANSCRIBE=${RADIO_TRANSCRIBE:-true}
       - DB_PATH=/app/data/f1-sessions.db
+      # Replaces each finished session with F1's archived copy and backfills the retention window.
+      - ARCHIVE_SYNC=${ARCHIVE_SYNC:-true}
+      - RECORDING_RETENTION_DAYS=${RECORDING_RETENTION_DAYS:-395}
     # Public resolvers, not the host's: a host resolver the containers can't
     # reach makes every lookup fail with EAI_AGAIN.
     dns:

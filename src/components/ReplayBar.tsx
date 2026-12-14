@@ -6,8 +6,17 @@ interface ReplayStatus {
   sessionKey: number;
   currentOffsetMs: number;
   totalMs: number;
-  dbMode: boolean;
-  speed: number;
+}
+
+interface Recording {
+  sessionKey: number;
+  name: string | null;
+  location: string | null;
+  date: string | null;
+}
+
+function recordingLabel(r: Recording): string {
+  return [r.date, r.location, r.name].filter(Boolean).join(" · ");
 }
 
 interface ReplayBarProps {
@@ -30,7 +39,17 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [dragValue, setDragValue] = useState(0);
   const [seeking, setSeeking] = useState(false);
+  const [recordings, setRecordings] = useState<Recording[]>([]);
+  const [switching, setSwitching] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const fetchRecordings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/proxy/replay/recordings");
+      if (res.ok) setRecordings(await res.json());
+    } catch {
+    }
+  }, []);
 
   const fetchStatus = useCallback(async () => {
     if (seeking) return;
@@ -45,6 +64,13 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
     } catch {
     }
   }, [isDragging, seeking]);
+
+  useEffect(() => {
+    if (proxyMode !== "replay") return;
+    fetchRecordings();
+    const id = setInterval(fetchRecordings, 60_000);
+    return () => clearInterval(id);
+  }, [proxyMode, fetchRecordings]);
 
   useEffect(() => {
     if (proxyMode !== "replay") return;
@@ -80,7 +106,23 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
     }
   }
 
-  const canSeek = status?.dbMode && !seeking;
+  async function handleSelect(sessionKey: number) {
+    setSwitching(true);
+    try {
+      await fetch("/api/proxy/replay/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionKey }),
+      });
+    } catch {
+    }
+    setTimeout(() => {
+      setSwitching(false);
+      fetchStatus();
+    }, 1500);
+  }
+
+  const canSeek = status != null && !seeking && !switching;
 
   return (
     <div className="flex items-center gap-3 border-t border-zinc-700/60 bg-zinc-950/95 px-4 py-2 text-xs font-mono shrink-0">
@@ -88,10 +130,28 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
         DEV REPLAY
       </span>
 
-      {sessionName && (
-        <span className="max-w-[180px] shrink-0 truncate text-zinc-400">
-          {sessionName}
-        </span>
+      {recordings.length > 0 ? (
+        <select
+          value={status?.sessionKey ?? ""}
+          disabled={switching}
+          onChange={(e) => handleSelect(Number(e.target.value))}
+          className="max-w-[260px] shrink-0 cursor-pointer truncate rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-zinc-300 disabled:opacity-40"
+        >
+          {status && !recordings.some((r) => r.sessionKey === status.sessionKey) && (
+            <option value={status.sessionKey}>{sessionName ?? status.sessionKey}</option>
+          )}
+          {recordings.map((r) => (
+            <option key={r.sessionKey} value={r.sessionKey}>
+              {recordingLabel(r)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        sessionName && (
+          <span className="max-w-[180px] shrink-0 truncate text-zinc-400">
+            {sessionName}
+          </span>
+        )
       )}
 
       <div className="flex flex-1 items-center gap-2">
@@ -125,12 +185,9 @@ export default function ReplayBar({ proxyMode, sessionName }: ReplayBarProps) {
         </span>
       </div>
 
-      {seeking && (
-        <span className="shrink-0 animate-pulse text-amber-400">seeking…</span>
-      )}
-      {status && !status.dbMode && (
-        <span className="shrink-0 text-zinc-600" title="Seek requires the session to be in the local SQLite archive">
-          seek N/A (REST)
+      {(seeking || switching) && (
+        <span className="shrink-0 animate-pulse text-amber-400">
+          {switching ? "loading…" : "seeking…"}
         </span>
       )}
     </div>

@@ -236,7 +236,8 @@ export default function TrackMap({
     [drivers],
   );
   const showGpsFallbackBanner = isSessionActive && !hasGpsData;
-  const isGeneratedOutline = mapData?.source === "openf1-gps";
+  const isGeneratedOutline =
+    mapData?.source === "feed-gps" || mapData?.source === "openf1-gps";
   const mapNotices = [
     ...(showGpsFallbackBanner ? [t("map.gpsFallback")] : []),
     ...(isGeneratedOutline ? [t("map.generatedOutline")] : []),
