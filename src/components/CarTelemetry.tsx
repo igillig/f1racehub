@@ -18,10 +18,7 @@ export default function CarTelemetry({ driver, data, compact = false }: Props) {
   const isHighRpm = data.rpm > 11500;
 
   return (
-    <div
-      className={`h-20 flex items-stretch bg-zinc-950 border-t border-zinc-800 px-3 gap-3 ${compact ? "border-l-[3px]" : ""}`}
-      style={compact ? { borderLeftColor: teamColor } : undefined}
-    >
+    <div className="h-20 flex items-stretch bg-zinc-950 border-t border-zinc-800 px-3 gap-3">
       {!compact && (
         <>
           <div
