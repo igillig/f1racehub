@@ -293,10 +293,11 @@ export default function DashboardPage() {
   const activeDriver = activeNum ? drivers.find((d) => d.driverNumber === activeNum) : null;
   const activeTelemetry = activeNum ? carData[activeNum] : null;
 
-  const trackMap = (markerScale?: number, defaultTrackWidth?: number) => (
+  const trackMap = (markerScale?: number, defaultTrackWidth?: number, settingsBottom?: boolean) => (
     <TrackMap
       markerScale={markerScale}
       defaultTrackWidth={defaultTrackWidth}
+      settingsBottom={settingsBottom}
       drivers={drivers}
       circuitKey={sessionInfo.circuitKey}
       trackStatus={trackStatus}
@@ -375,7 +376,7 @@ export default function DashboardPage() {
                     className="relative shrink-0 border-b border-zinc-800 transition-[height] duration-300"
                     style={{ height: mapSmall ? "20svh" : "32svh" }}
                   >
-                    {trackMap(1.5, 260)}
+                    {trackMap(1.5, 260, true)}
                     <div className="absolute inset-x-0 top-0 z-20 overflow-hidden">
                       <AnimatePresence mode="wait">
                         {latestRaceControlMessage && (

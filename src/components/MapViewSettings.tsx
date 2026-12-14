@@ -13,9 +13,11 @@ interface Props {
   view: MapView;
   update: (patch: Partial<MapView>) => void;
   reset: () => void;
+  // Mobile: bottom-right, beside the expand button, opening upwards.
+  bottom?: boolean;
 }
 
-export default function MapViewSettings({ view, update, reset }: Props) {
+export default function MapViewSettings({ view, update, reset, bottom = false }: Props) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -39,7 +41,11 @@ export default function MapViewSettings({ view, update, reset }: Props) {
   return (
     <div
       ref={rootRef}
-      className="absolute top-2 right-2 z-20 flex h-[58px] items-center"
+      className={
+        bottom
+          ? "absolute bottom-2 right-14 z-30 flex items-center"
+          : "absolute top-2 right-2 z-20 flex h-[58px] items-center"
+      }
     >
       <button
         type="button"
@@ -57,7 +63,7 @@ export default function MapViewSettings({ view, update, reset }: Props) {
       </button>
 
       {open && (
-        <div className="absolute top-full mt-1 right-0 w-56 rounded-lg border border-zinc-800 bg-zinc-950/95 p-3 shadow-xl backdrop-blur-sm">
+        <div className={`absolute ${bottom ? "bottom-full mb-1 max-h-[calc(32svh-4rem)] overflow-y-auto" : "top-full mt-1"} right-0 w-56 rounded-lg border border-zinc-800 bg-zinc-950/95 p-3 shadow-xl backdrop-blur-sm`}>
           <div className="flex items-center justify-between mb-2.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
               {t("map.view")}

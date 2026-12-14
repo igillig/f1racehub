@@ -53,6 +53,7 @@ interface TrackMapProps {
   streamEpoch?: number;
   markerScale?: number;
   defaultTrackWidth?: number;
+  settingsBottom?: boolean;
 }
 
 const SPACE = 1000;
@@ -220,6 +221,7 @@ export default function TrackMap({
   streamEpoch = 0,
   markerScale = 1,
   defaultTrackWidth,
+  settingsBottom = false,
 }: TrackMapProps) {
   const { t } = useLanguage();
   const { view, update: updateView, reset: resetView } = useMapView(defaultTrackWidth);
@@ -1231,7 +1233,7 @@ export default function TrackMap({
         style={backdropStyle(view)}
       >
       {weather && <WeatherOverlay weather={weather} />}
-      <MapViewSettings view={view} update={updateView} reset={resetView} />
+      <MapViewSettings view={view} update={updateView} reset={resetView} bottom={settingsBottom} />
       <div className="relative w-full h-full">
       <svg
         viewBox={`${minX} ${minY} ${widthX} ${widthY}`}
@@ -1288,7 +1290,7 @@ export default function TrackMap({
                   fontSize={300}
                   fill={teamColor}
                   stroke="#0b0b0c"
-                  strokeWidth={70}
+                  strokeWidth={45}
                   paintOrder="stroke"
                   strokeLinejoin="round"
                   x={150}
@@ -1350,7 +1352,7 @@ export default function TrackMap({
                   r={120}
                   fill={teamColor}
                   stroke="#0b0b0c"
-                  strokeWidth={45}
+                  strokeWidth={28}
                   style={{
                     transform: isHovered ? "scale(1.4)" : "scale(1)",
                     transformBox: "fill-box",
