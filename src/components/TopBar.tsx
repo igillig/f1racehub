@@ -9,7 +9,45 @@ import { raceControlCategory, translateRaceControl } from "@/lib/raceControlText
 import ScrollingText from "./ScrollingText";
 import BroadcastDelayControl from "./BroadcastDelayControl";
 
-function getCountryCode(country: string): string {
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+export function trackStatusText(trackStatus: TrackStatusInfo, t: Translate): string {
+  const statusInfo = TRACK_STATUS[trackStatus.status] || TRACK_STATUS[1];
+  if (trackStatus.message) {
+    const messageUpper = trackStatus.message.toUpperCase().trim();
+    if (messageUpper === "CHEQUERED") return t("status.chequered");
+    if (messageUpper === "ALLCLEAR" || messageUpper === "ALL CLEAR") return t("status.allClear");
+    if (messageUpper.includes("GREEN")) return t("status.green");
+    if (messageUpper.includes("YELLOW")) return t("status.yellow");
+    if (messageUpper.includes("RED")) return t("status.red");
+    if (messageUpper.includes("SC DEPLOYED") || messageUpper.includes("SAFETY CAR")) return t("status.scDeployed");
+    if (messageUpper.includes("VSC DEPLOYED")) return t("status.vscDeployed");
+    if (messageUpper.includes("VSC ENDING")) return t("status.vscEnding");
+    return trackStatus.message;
+  }
+  return t(`status.${statusInfo.key}`);
+}
+
+export function sessionLabel(session: SessionInfo, t: Translate): string {
+  if (session.sessionName) {
+    return session.sessionName
+      .replace("Practice", t("session.practice"))
+      .replace("Qualifying", t("session.qualifying"))
+      .replace("Sprint Qualifying", t("session.sprintQualifying"))
+      .replace("Sprint", t("session.sprint"))
+      .replace("Race", t("session.race"));
+  }
+  switch (session.type) {
+    case "Practice": return t("session.practice");
+    case "Qualifying": return t("session.qualifying");
+    case "Race": return t("session.race");
+    case "Sprint": return t("session.sprint");
+    case "Sprint Qualifying": return t("session.sprintQualifying");
+    default: return session.type;
+  }
+}
+
+export function getCountryCode(country: string): string {
   return COUNTRY_CODES[country] || "un";
 }
 
@@ -42,43 +80,7 @@ export default function TopBar({
   const isRace = session.type === "Race" || session.type === "Sprint";
   const { t, language } = useLanguage();
 
-  const getTrackStatusText = () => {
-    if (trackStatus.message) {
-      const messageUpper = trackStatus.message.toUpperCase().trim();
-
-      if (messageUpper === "CHEQUERED") {
-        return t("status.chequered");
-      }
-      if (messageUpper === "ALLCLEAR" || messageUpper === "ALL CLEAR") {
-        return t("status.allClear");
-      }
-
-      if (messageUpper.includes("GREEN")) {
-        return t("status.green");
-      }
-      if (messageUpper.includes("YELLOW")) {
-        return t("status.yellow");
-      }
-      if (messageUpper.includes("RED")) {
-        return t("status.red");
-      }
-      if (
-        messageUpper.includes("SC DEPLOYED") ||
-        messageUpper.includes("SAFETY CAR")
-      ) {
-        return t("status.scDeployed");
-      }
-      if (messageUpper.includes("VSC DEPLOYED")) {
-        return t("status.vscDeployed");
-      }
-      if (messageUpper.includes("VSC ENDING")) {
-        return t("status.vscEnding");
-      }
-      return trackStatus.message;
-    }
-    const statusKey = `status.${statusInfo.key}`;
-    return t(statusKey);
-  };
+  const getTrackStatusText = () => trackStatusText(trackStatus, t);
 
   return (
     <header className="w-full border-b border-zinc-800 bg-zinc-950">
@@ -156,24 +158,7 @@ export default function TopBar({
                         : "bg-zinc-500/20 text-zinc-400"
                 }`}
               >
-                {session.sessionName
-                  ? session.sessionName
-                      .replace("Practice", t("session.practice"))
-                      .replace("Qualifying", t("session.qualifying"))
-                      .replace("Sprint Qualifying", t("session.sprintQualifying"))
-                      .replace("Sprint", t("session.sprint"))
-                      .replace("Race", t("session.race"))
-                  : session.type === "Practice"
-                    ? t("session.practice")
-                    : session.type === "Qualifying"
-                      ? t("session.qualifying")
-                      : session.type === "Race"
-                        ? t("session.race")
-                        : session.type === "Sprint"
-                          ? t("session.sprint")
-                          : session.type === "Sprint Qualifying"
-                            ? t("session.sprintQualifying")
-                            : session.type}
+                {sessionLabel(session, t)}
                 {session.qualifyingPart && ` · Q${session.qualifyingPart}`}
               </Badge>
             )}

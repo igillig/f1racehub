@@ -2,6 +2,7 @@
 
 import { useRef, useEffect, useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { Maximize2, Minimize2 } from "lucide-react";
 import AlertStrip from "@/components/AlertStrip";
 import Image from "next/image";
 import TopBar from "@/components/TopBar";
@@ -9,6 +10,8 @@ import TimingBoard from "@/components/TimingBoard";
 import MobileTimingBoard from "@/components/MobileTimingBoard";
 import TrackMap from "@/components/TrackMap";
 import PanelTabs, { type PanelTab } from "@/components/PanelTabs";
+import MobileHeader, { type ModeBadge } from "@/components/mobile/MobileHeader";
+import MobileTabBar from "@/components/mobile/MobileTabBar";
 import TeamRadios from "@/components/TeamRadios";
 import RaceControl from "@/components/RaceControl";
 import TrackViolations from "@/components/TrackViolations";
@@ -54,11 +57,8 @@ export default function DashboardPage() {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<PanelTab>("map");
-  const [tableExpanded, setTableExpanded] = useState(false);
-  const selectTab = useCallback((tab: PanelTab) => {
-    setActiveTab(tab);
-    setTableExpanded(false);
-  }, []);
+  const [mapSmall, setMapSmall] = useState(false);
+  const selectTab = useCallback((tab: PanelTab) => setActiveTab(tab), []);
 
   const places = usePeriodicReveal(
     drivers.some((d) => d.gridPosition),
@@ -284,172 +284,216 @@ export default function DashboardPage() {
     );
   }
 
+  const activeNum = hoveredDriverNumber ?? pinnedDriverNumber;
+  const activeDriver = activeNum ? drivers.find((d) => d.driverNumber === activeNum) : null;
+  const activeTelemetry = activeNum ? carData[activeNum] : null;
+
+  const trackMap = (
+    <TrackMap
+      drivers={drivers}
+      circuitKey={sessionInfo.circuitKey}
+      trackStatus={trackStatus}
+      raceControlMessages={raceControlMessages}
+      isSessionActive={sessionInfo.isLive}
+      qualifyingPart={sessionInfo.qualifyingPart}
+      hoveredDriverNumber={activeNum}
+      weather={weather}
+      streamEpoch={streamEpoch}
+    />
+  );
+
+  const telemetry = (
+    <AnimatePresence>
+      {activeDriver && activeTelemetry && (
+        <motion.div
+          key="car-telemetry"
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: 80, opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{ duration: 0.15 }}
+          className="shrink-0 overflow-hidden"
+        >
+          <CarTelemetry driver={activeDriver} data={activeTelemetry} />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+
+  const otherTab =
+    activeTab === "control" ? (
+      <RaceControl messages={raceControlMessages} />
+    ) : activeTab === "violations" ? (
+      <TrackViolations
+        messages={raceControlMessages}
+        drivers={drivers}
+        sessionName={sessionInfo.sessionName}
+      />
+    ) : activeTab === "radio" ? (
+      <TeamRadios radios={teamRadios} drivers={drivers} />
+    ) : null;
+
+  const modeBadge: ModeBadge | null = signalrDegraded
+    ? { label: t("mode.degradedShort"), title: t("mode.signalrDegradedDesc") }
+    : proxyMode === "replay"
+      ? { label: t("mode.demoShort"), title: t("mode.replayDesc") }
+      : error === "RECONNECTING"
+        ? { label: t("mode.reconnectingShort") }
+        : null;
+
+  const drawer = <AppDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />;
+  const closeDrawer = drawerOpen ? () => setDrawerOpen(false) : undefined;
+
   return (
     <div
       translate="no"
       className="h-dvh overflow-hidden bg-background flex flex-col"
     >
-      <TopBar
-        session={sessionInfo}
-        trackStatus={trackStatus}
-        latestRaceControlMessage={latestRaceControlMessage}
-        onBannerComplete={hideBanner}
-        onMenuOpen={() => setDrawerOpen((v) => !v)}
-        delaySeconds={delay.seconds}
-        onDelayChange={delay.setSeconds}
-        delaySyncing={delaySyncing}
-        viewers={viewers}
-      />
-
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <AppDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
-
-        <main
-          className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
-          onClick={drawerOpen ? () => setDrawerOpen(false) : undefined}
-        >
-          <StatusBanner banner={activeBanner} />
-
-          <div
-            ref={split.containerRef}
-            className={`flex-1 min-h-0 flex flex-col lg:flex-row gap-2 p-2 ${
-              tableExpanded ? "overflow-y-auto lg:overflow-visible" : ""
-            } ${split.dragging ? "select-none" : ""}`}
-          >
-          {isDesktop !== true && (
-            <div
-              className={`lg:hidden ${
-                tableExpanded ? "shrink-0" : "flex-[60] min-h-0"
-              }`}
-            >
-              <MobileTimingBoard
-                drivers={drivers}
-                sessionName={sessionInfo.sessionName}
-                qualifyingPart={sessionInfo.qualifyingPart}
-                hoveredDriverNumber={hoveredDriverNumber}
-                onDriverHover={setHoveredDriverNumber}
-                pinnedDriverNumber={pinnedDriverNumber}
-                onDriverPin={setPinnedDriverNumber}
-                expanded={tableExpanded}
-                onToggleExpand={() => setTableExpanded((v) => !v)}
-                placesShown={places.shown}
-              />
-            </div>
-          )}
-
-          {isDesktop !== false && (
-            <div
-              className="hidden lg:block lg:flex-none min-h-0 overflow-x-auto"
-              style={{
-                width: split.width ?? undefined,
-                transition: split.dragging ? undefined : "width 300ms ease",
-              }}
-            >
-              <TimingBoard
-                drivers={drivers}
-                sessionName={sessionInfo.sessionName}
-                qualifyingPart={sessionInfo.qualifyingPart}
-                hoveredDriverNumber={hoveredDriverNumber}
-                onDriverHover={setHoveredDriverNumber}
-                pinnedDriverNumber={pinnedDriverNumber}
-                onDriverPin={setPinnedDriverNumber}
-                density={split.density}
-                showPlaces={places.open}
-                placesShown={places.shown}
-              />
-            </div>
-          )}
-
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t("split.resize")}
-            title={t("split.resize")}
-            onPointerDown={split.onPointerDown}
-            onDoubleClick={split.reset}
-            className={`hidden lg:flex w-2 shrink-0 cursor-col-resize items-center justify-center rounded-full transition-colors ${
-              split.dragging ? "bg-primary/40" : "hover:bg-zinc-700/60"
-            }`}
-          >
-            <div
-              className={`h-10 w-[3px] rounded-full transition-colors ${
-                split.dragging ? "bg-primary" : "bg-zinc-700"
-              }`}
-            />
-          </div>
-
-          {(() => {
-            return (
-              <div
-                className={`${
-                  tableExpanded
-                    ? "min-h-[320px] shrink-0 lg:min-h-0 lg:flex-1"
-                    : "flex-[40] min-h-0 lg:flex-1"
-                } flex flex-col gap-1`}
-                style={{ minWidth: tableExpanded ? undefined : 220 }}
-              >
-                <div className="border border-zinc-800 rounded-lg bg-zinc-900/50 overflow-hidden flex flex-col flex-1 min-h-0">
-                  <PanelTabs activeTab={activeTab} compact={tableExpanded} onSelect={selectTab} />
-
-                  <div className="flex-1 min-h-0 overflow-hidden">
-                      {activeTab === "map" &&
-                        (() => {
-                          const activeNum = hoveredDriverNumber ?? pinnedDriverNumber;
-                          const activeDriver = activeNum ? drivers.find((d) => d.driverNumber === activeNum) : null;
-                          const activeTelemetry = activeNum ? carData[activeNum] : null;
-                          return (
-                            <div className="h-full flex flex-col">
-                              <div className="flex-1 min-h-0">
-                                <TrackMap
-                                  drivers={drivers}
-                                  circuitKey={sessionInfo.circuitKey}
-                                  trackStatus={trackStatus}
-                                  raceControlMessages={raceControlMessages}
-                                  isSessionActive={sessionInfo.isLive}
-                                  qualifyingPart={sessionInfo.qualifyingPart}
-                                  hoveredDriverNumber={activeNum}
-                                  weather={weather}
-                                  streamEpoch={streamEpoch}
-                                />
-                              </div>
-                              <AnimatePresence>
-                                {activeDriver && activeTelemetry && (
-                                  <motion.div
-                                    key="car-telemetry"
-                                    initial={{ height: 0, opacity: 0 }}
-                                    animate={{ height: 80, opacity: 1 }}
-                                    exit={{ height: 0, opacity: 0 }}
-                                    transition={{ duration: 0.15 }}
-                                    className="shrink-0 overflow-hidden"
-                                  >
-                                    <CarTelemetry driver={activeDriver} data={activeTelemetry} />
-                                  </motion.div>
-                                )}
-                              </AnimatePresence>
-                            </div>
-                          );
-                        })()}
-                      {activeTab === "control" && <RaceControl messages={raceControlMessages} />}
-                      {activeTab === "violations" && (
-                        <TrackViolations
-                          messages={raceControlMessages}
-                          drivers={drivers}
-                          sessionName={sessionInfo.sessionName}
-                        />
-                      )}
-                    {activeTab === "radio" && <TeamRadios radios={teamRadios} drivers={drivers} />}
+      {isDesktop !== true && (
+        <div className="flex lg:hidden flex-1 min-h-0 flex-col">
+          <MobileHeader
+            session={sessionInfo}
+            trackStatus={trackStatus}
+            mode={modeBadge}
+            onMenuOpen={() => setDrawerOpen((v) => !v)}
+            delaySeconds={delay.seconds}
+            onDelayChange={delay.setSeconds}
+            delaySyncing={delaySyncing}
+          />
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {drawer}
+            <main className="flex-1 min-w-0 min-h-0 flex flex-col" onClick={closeDrawer}>
+              {activeTab === "map" ? (
+                <>
+                  <section
+                    className="relative shrink-0 border-b border-zinc-800 transition-[height] duration-300"
+                    style={{ height: mapSmall ? "20svh" : "32svh" }}
+                  >
+                    {trackMap}
+                    <button
+                      onClick={() => setMapSmall((v) => !v)}
+                      aria-label={t(mapSmall ? "map.grow" : "map.shrink")}
+                      className="absolute right-2 bottom-2 z-10 w-10 h-10 rounded-lg bg-zinc-900/90 border border-zinc-700 text-zinc-300 flex items-center justify-center active:bg-zinc-800"
+                    >
+                      {mapSmall ? <Maximize2 size={16} /> : <Minimize2 size={16} />}
+                    </button>
+                  </section>
+                  {telemetry}
+                  {latestAlert && (
+                    <div className="shrink-0 px-2 pt-2">
+                      <AlertStrip alert={latestAlert} />
+                    </div>
+                  )}
+                  <div className="flex-1 min-h-0 p-2">
+                    <MobileTimingBoard
+                      drivers={drivers}
+                      sessionName={sessionInfo.sessionName}
+                      qualifyingPart={sessionInfo.qualifyingPart}
+                      pinnedDriverNumber={pinnedDriverNumber}
+                      onDriverPin={setPinnedDriverNumber}
+                      placesShown={places.shown}
+                    />
                   </div>
+                </>
+              ) : (
+                <div className="flex-1 min-h-0 overflow-hidden">{otherTab}</div>
+              )}
+            </main>
+          </div>
+          <MobileTabBar activeTab={activeTab} onSelect={selectTab} />
+        </div>
+      )}
+
+      {isDesktop !== false && (
+        <div className="hidden lg:flex flex-1 min-h-0 flex-col">
+          <TopBar
+            session={sessionInfo}
+            trackStatus={trackStatus}
+            latestRaceControlMessage={latestRaceControlMessage}
+            onBannerComplete={hideBanner}
+            onMenuOpen={() => setDrawerOpen((v) => !v)}
+            delaySeconds={delay.seconds}
+            onDelayChange={delay.setSeconds}
+            delaySyncing={delaySyncing}
+            viewers={viewers}
+          />
+
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {drawer}
+
+            <main
+              className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+              onClick={closeDrawer}
+            >
+              <StatusBanner banner={activeBanner} />
+
+              <div
+                ref={split.containerRef}
+                className={`flex-1 min-h-0 flex flex-row gap-2 p-2 ${split.dragging ? "select-none" : ""}`}
+              >
+                <div
+                  className="flex-none min-h-0 overflow-x-auto"
+                  style={{
+                    width: split.width ?? undefined,
+                    transition: split.dragging ? undefined : "width 300ms ease",
+                  }}
+                >
+                  <TimingBoard
+                    drivers={drivers}
+                    sessionName={sessionInfo.sessionName}
+                    qualifyingPart={sessionInfo.qualifyingPart}
+                    hoveredDriverNumber={hoveredDriverNumber}
+                    onDriverHover={setHoveredDriverNumber}
+                    pinnedDriverNumber={pinnedDriverNumber}
+                    onDriverPin={setPinnedDriverNumber}
+                    density={split.density}
+                    showPlaces={places.open}
+                    placesShown={places.shown}
+                  />
                 </div>
 
-                {latestAlert && <AlertStrip alert={latestAlert} />}
-              </div>
-            );
-          })()}
-          </div>
-        </main>
-      </div>
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={t("split.resize")}
+                  title={t("split.resize")}
+                  onPointerDown={split.onPointerDown}
+                  onDoubleClick={split.reset}
+                  className={`flex w-2 shrink-0 cursor-col-resize items-center justify-center rounded-full transition-colors ${
+                    split.dragging ? "bg-primary/40" : "hover:bg-zinc-700/60"
+                  }`}
+                >
+                  <div
+                    className={`h-10 w-[3px] rounded-full transition-colors ${
+                      split.dragging ? "bg-primary" : "bg-zinc-700"
+                    }`}
+                  />
+                </div>
 
-      <Footer />
+                <div className="flex-1 min-h-0 flex flex-col gap-1" style={{ minWidth: 220 }}>
+                  <div className="border border-zinc-800 rounded-lg bg-zinc-900/50 overflow-hidden flex flex-col flex-1 min-h-0">
+                    <PanelTabs activeTab={activeTab} compact={false} onSelect={selectTab} />
+                    <div className="flex-1 min-h-0 overflow-hidden">
+                      {activeTab === "map" ? (
+                        <div className="h-full flex flex-col">
+                          <div className="flex-1 min-h-0">{trackMap}</div>
+                          {telemetry}
+                        </div>
+                      ) : (
+                        otherTab
+                      )}
+                    </div>
+                  </div>
+
+                  {latestAlert && <AlertStrip alert={latestAlert} />}
+                </div>
+              </div>
+            </main>
+          </div>
+
+          <Footer />
+        </div>
+      )}
+
       <ReplayBar
         proxyMode={proxyMode}
         sessionName={

@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useGapPrimary, type GapPrimary } from "@/hooks/useGapPrimary";
 import { usePitStopFlash } from "@/hooks/usePitStopFlash";
-import { Pin, Expand, Shrink, ArrowUpDown } from "lucide-react";
+import { Pin, ArrowUpDown } from "lucide-react";
 import { PlacesBadge, hasPlaces } from "@/components/DriverRow";
 
 interface Props {
@@ -20,8 +20,6 @@ interface Props {
   onDriverHover?: (n: string | null) => void;
   pinnedDriverNumber?: string | null;
   onDriverPin?: (n: string | null) => void;
-  expanded?: boolean;
-  onToggleExpand?: () => void;
   placesShown?: boolean;
 }
 
@@ -41,7 +39,7 @@ const SECTOR_TEXT: Record<SectorStatus, string> = {
   none:   "text-zinc-400",
 };
 
-const HEADER_BLOCK_H = 52;
+const HEADER_BLOCK_H = 26;
 
 const BEST_LAP_COL = "hidden min-[390px]:block w-[56px] flex-shrink-0 text-right pr-1.5";
 
@@ -113,9 +111,9 @@ function DriverRowMobile({
   const lastLapColor =
     driver.lastLapOverallFastest ? SECTOR_TEXT.purple
     : driver.lastLapPersonalBest ? SECTOR_TEXT.green
-    : "text-zinc-400";
+    : "text-zinc-200";
 
-  const bestLapColor = hasFastestLap ? SECTOR_TEXT.purple : "text-zinc-500";
+  const bestLapColor = hasFastestLap ? SECTOR_TEXT.purple : "text-zinc-400";
 
   const gapText =
     gapPrimary === "interval"
@@ -147,23 +145,24 @@ function DriverRowMobile({
       style={isPinned ? { borderLeftColor: teamColor } : undefined}
     >
       <button
-        className="w-full flex items-center gap-0 px-2 py-1.5 text-left active:bg-zinc-800/30 transition-colors"
+        className="w-full flex items-center gap-0 px-2 py-2.5 text-left active:bg-zinc-800/30 transition-colors"
         onClick={() => onToggle(driver.driverNumber)}
       >
-        <span className="w-5 text-center text-xs font-bold text-zinc-400 tabular-nums flex-shrink-0">
+        <span className="w-5 text-center text-[13px] font-bold text-zinc-200 tabular-nums flex-shrink-0">
           {driver.position}
         </span>
 
-        <div className="w-12 flex-shrink-0 flex justify-center mx-1">
-          <div
-            className="px-1.5 py-0.5 rounded text-xs font-black text-white w-full text-center"
-            style={{
-              backgroundColor: eliminated ? "#3f3f46" : teamColor,
-              fontFamily: "'Formula1 Display', sans-serif",
-            }}
+        <div className="w-12 flex-shrink-0 flex items-center gap-1.5 mx-1">
+          <span
+            className="w-[3px] h-5 rounded-full shrink-0"
+            style={{ backgroundColor: eliminated ? "#3f3f46" : teamColor }}
+          />
+          <span
+            className="text-[13px] font-bold text-zinc-50 tracking-wide"
+            style={{ fontFamily: "'Formula1 Display', sans-serif" }}
           >
             {driver.code}
-          </div>
+          </span>
         </div>
 
         <div className="relative w-11 flex-shrink-0 mx-1">
@@ -174,7 +173,7 @@ function DriverRowMobile({
             )}
           >
             <img src={tireSrc} alt={tireKey} className="w-5 h-5 flex-shrink-0" />
-            <span className="text-[11px] text-zinc-500 font-mono tabular-nums">{driver.tire.age}</span>
+            <span className="text-[11px] text-zinc-300 font-mono tabular-nums">{driver.tire.age}</span>
           </div>
           {hasPlaces(driver) && (
             <div
@@ -214,15 +213,15 @@ function DriverRowMobile({
           </span>
         </span>
 
-        <span className="flex-1 text-xs text-zinc-300 font-mono tabular-nums text-right pr-2 truncate">
+        <span className="flex-1 text-[13px] text-zinc-50 font-mono tabular-nums text-right pr-2 truncate">
           {gapText}
         </span>
 
-        <span className={cn(BEST_LAP_COL, "text-[10px] font-mono tabular-nums", bestLapColor)}>
+        <span className={cn(BEST_LAP_COL, "text-[11px] font-mono tabular-nums", bestLapColor)}>
           {driver.bestLap || "–:–-.–––"}
         </span>
 
-        <span className={cn("w-[64px] flex-shrink-0 text-right text-xs font-mono tabular-nums", lastLapColor)}>
+        <span className={cn("w-[64px] flex-shrink-0 text-right text-[13px] font-mono tabular-nums", lastLapColor)}>
           {driver.lastLap || "–:–-.–––"}
         </span>
 
@@ -253,21 +252,21 @@ function DriverRowMobile({
                 ) : (
                   <>
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-[8px] text-zinc-600 uppercase">S1</span>
+                      <span className="text-[9px] text-zinc-400 uppercase">S1</span>
                       <span className={cn("font-mono text-[10px] tabular-nums", SECTOR_TEXT[driver.sector1Status])}>
                         {driver.sector1 || "--.---"}
                       </span>
                     </div>
                     <div className="w-px self-stretch bg-zinc-800 flex-shrink-0" />
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-[8px] text-zinc-600 uppercase">S2</span>
+                      <span className="text-[9px] text-zinc-400 uppercase">S2</span>
                       <span className={cn("font-mono text-[10px] tabular-nums", SECTOR_TEXT[driver.sector2Status])}>
                         {driver.sector2 || "--.---"}
                       </span>
                     </div>
                     <div className="w-px self-stretch bg-zinc-800 flex-shrink-0" />
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-[8px] text-zinc-600 uppercase">S3</span>
+                      <span className="text-[9px] text-zinc-400 uppercase">S3</span>
                       <span className={cn("font-mono text-[10px] tabular-nums", SECTOR_TEXT[driver.sector3Status])}>
                         {driver.sector3 || "--.---"}
                       </span>
@@ -278,13 +277,13 @@ function DriverRowMobile({
                 <div className="ml-auto flex flex-col items-end gap-1">
                   <div className="flex items-start gap-3">
                     <div className="flex flex-col items-end min-[390px]:hidden">
-                      <span className="text-[8px] text-zinc-600 uppercase">{t("timing.bestLap")}</span>
+                      <span className="text-[9px] text-zinc-400 uppercase">{t("timing.bestLap")}</span>
                       <span className={cn("font-mono text-xs tabular-nums", bestLapColor)}>
                         {driver.bestLap || "–:–-.–––"}
                       </span>
                     </div>
                     <div className="flex flex-col items-end">
-                      <span className="text-[8px] text-zinc-600 uppercase">{t("driver.lastLap")}</span>
+                      <span className="text-[9px] text-zinc-400 uppercase">{t("driver.lastLap")}</span>
                       <span className={cn("font-mono text-xs tabular-nums", lastLapColor)}>
                         {driver.lastLap || "–:–-.–––"}
                       </span>
@@ -324,8 +323,6 @@ export default function MobileTimingBoard({
   qualifyingPart,
   pinnedDriverNumber,
   onDriverPin,
-  expanded = false,
-  onToggleExpand,
   placesShown = false,
 }: Props) {
   const { t } = useLanguage();
@@ -398,7 +395,7 @@ export default function MobileTimingBoard({
       });
     };
 
-    // Capture: scroll doesn't bubble, and the scroller changes between collapsed and expanded.
+    // Capture: scroll doesn't bubble.
     window.addEventListener("scroll", schedule, true);
     window.addEventListener("resize", schedule, { passive: true });
     const observer = cardRef.current ? new ResizeObserver(schedule) : null;
@@ -411,7 +408,7 @@ export default function MobileTimingBoard({
       window.removeEventListener("resize", schedule);
       observer?.disconnect();
     };
-  }, [pinnedDriverNumber, expanded]);
+  }, [pinnedDriverNumber]);
 
   const dockedStyle = (): CSSProperties | null => {
     if (pinnedPos === "visible" || !pinnedDriver || !cardBounds) return null;
@@ -433,35 +430,14 @@ export default function MobileTimingBoard({
   return (
     <div
       ref={cardRef}
-      className={`${
-        expanded ? "h-auto" : "h-full"
-      } flex flex-col bg-zinc-900/30 border border-zinc-800 rounded-lg overflow-hidden`}
+      className="h-full flex flex-col bg-zinc-900/30 border border-zinc-800 rounded-lg overflow-hidden"
     >
-      <div className="flex items-center px-2 py-1 border-b border-zinc-800 bg-zinc-950/80 shrink-0 gap-2">
-        <span
-          className="text-[10px] tracking-widest uppercase text-zinc-500 flex-1"
-          style={{ fontFamily: "'Formula1 Display', sans-serif" }}
-        >
-          {sessionName || t("session.noActive")}
-          {qualifyingPart ? ` · Q${qualifyingPart}` : ""}
-        </span>
-        {onToggleExpand && (
-          <button
-            onClick={onToggleExpand}
-            className="text-zinc-600 hover:text-zinc-300 transition-colors p-0.5"
-            title={expanded ? "Vista dividida" : "Tabla a pantalla completa"}
-          >
-            {expanded ? <Shrink size={13} /> : <Expand size={13} />}
-          </button>
-        )}
-      </div>
-
       <div className="flex items-center gap-0 px-2 py-1 border-b border-zinc-800/80 bg-zinc-950/60 shrink-0">
-        <span className="w-5 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase">#</span>
-        <span className="w-12 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase mx-1">
+        <span className="w-5 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-400 uppercase">#</span>
+        <span className="w-12 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-400 uppercase mx-1">
           {t("timing.driver") || "PILOTO"}
         </span>
-        <span className="relative w-11 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase mx-1 truncate">
+        <span className="relative w-11 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-400 uppercase mx-1 truncate">
           <span className={cn("transition-opacity duration-300", placesShown ? "opacity-0" : "opacity-100")}>
             {t("timing.tireShort")}
           </span>
@@ -469,7 +445,7 @@ export default function MobileTimingBoard({
             +/-
           </span>
         </span>
-        <span className="w-8 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-600 uppercase">
+        <span className="w-8 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-400 uppercase">
           {t("timing.pit")}
         </span>
         <button
@@ -480,23 +456,23 @@ export default function MobileTimingBoard({
               ? "timing.gapToggleTooltip"
               : "timing.intervalToggleTooltip",
           )}
-          className="flex-1 min-w-0 flex items-center justify-end gap-1 pr-2 text-[10px] tracking-widest text-zinc-600 uppercase active:text-zinc-300 transition-colors"
+          className="flex-1 min-w-0 flex items-center justify-end gap-1 pr-2 text-[10px] tracking-widest text-zinc-400 uppercase active:text-zinc-300 transition-colors"
         >
           <span className="truncate">
             {t(gapPrimary === "gap" ? "timing.gapShort" : "timing.intervalShort")}
           </span>
           <ArrowUpDown size={8} className="opacity-60 shrink-0" />
         </button>
-        <span className={cn(BEST_LAP_COL, "text-[10px] tracking-widest text-zinc-600 uppercase whitespace-nowrap overflow-hidden")}>
+        <span className={cn(BEST_LAP_COL, "text-[10px] tracking-widest text-zinc-400 uppercase whitespace-nowrap overflow-hidden")}>
           {t("timing.bestLap")}
         </span>
-        <span className="w-[64px] flex-shrink-0 text-right text-[10px] tracking-widest text-zinc-600 uppercase whitespace-nowrap overflow-hidden">
+        <span className="w-[64px] flex-shrink-0 text-right text-[10px] tracking-widest text-zinc-400 uppercase whitespace-nowrap overflow-hidden">
           {t("timing.lastLapShort")}
         </span>
         <span className="w-4 flex-shrink-0" />
       </div>
 
-      <div className={expanded ? "" : "flex-1 overflow-y-auto"}>
+      <div className="flex-1 overflow-y-auto">
         {sortedDrivers.length === 0 ? (
           <div className="flex items-center justify-center h-full text-zinc-600 text-xs">
             {t("timing.waitingData")}

@@ -46,12 +46,18 @@ export const metadata: Metadata = {
     apple: { url: "/icons/apple-touch-icon.png", sizes: "180x180" },
   },
   manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: siteConfig.shortName,
+  },
 };
 
 export const viewport: Viewport = {
   themeColor: "#0a0a0a",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 };
 
 const jsonLd = {
