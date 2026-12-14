@@ -85,7 +85,7 @@ export default function MobileHeader({
             {progress && (
               <>
                 {lapShown && (
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
                     {t("topbar.laps")}
                   </span>
                 )}
