@@ -194,7 +194,7 @@ function DriverRowMobile({
                   ? "text-cyan-400 border-cyan-500"
                   : pitOut
                     ? "text-yellow-400 border-yellow-400"
-                    : "text-zinc-800 border-zinc-800",
+                    : "text-zinc-600 border-zinc-700",
             )}
             title={
               stopTime
@@ -320,6 +320,7 @@ export default function MobileTimingBoard({
   qualifyingPart,
   pinnedDriverNumber,
   onDriverPin,
+  onDriverHover,
   placesShown = false,
 }: Props) {
   const { t } = useLanguage();
@@ -343,6 +344,12 @@ export default function MobileTimingBoard({
   })();
 
   const hasFastestLap = (d: Driver) => d.bestLapOverallFastest === true;
+
+  // The expanded row is the one highlighted on the map.
+  useEffect(() => {
+    onDriverHover?.(expandedDriver);
+  }, [expandedDriver, onDriverHover]);
+  useEffect(() => () => onDriverHover?.(null), [onDriverHover]);
 
   const toggleExpand = useCallback((num: string) => {
     setExpandedDriver((prev) => (prev === num ? null : num));

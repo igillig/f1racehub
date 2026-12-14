@@ -309,7 +309,7 @@ export default function DashboardPage() {
     />
   );
 
-  const telemetry = (
+  const telemetry = (compact = false) => (
     <AnimatePresence>
       {activeDriver && activeTelemetry && (
         <motion.div
@@ -320,7 +320,7 @@ export default function DashboardPage() {
           transition={{ duration: 0.15 }}
           className="shrink-0 overflow-hidden"
         >
-          <CarTelemetry driver={activeDriver} data={activeTelemetry} />
+          <CarTelemetry driver={activeDriver} data={activeTelemetry} compact={compact} />
         </motion.div>
       )}
     </AnimatePresence>
@@ -389,7 +389,7 @@ export default function DashboardPage() {
                       {mapSmall ? <Maximize2 size={16} /> : <Minimize2 size={16} />}
                     </button>
                   </section>
-                  {telemetry}
+                  {telemetry(true)}
                   <div className="flex-1 min-h-0">
                     <MobileTimingBoard
                       drivers={drivers}
@@ -397,6 +397,7 @@ export default function DashboardPage() {
                       qualifyingPart={sessionInfo.qualifyingPart}
                       pinnedDriverNumber={pinnedDriverNumber}
                       onDriverPin={setPinnedDriverNumber}
+                      onDriverHover={setHoveredDriverNumber}
                       placesShown={places.shown}
                     />
                   </div>
@@ -484,7 +485,7 @@ export default function DashboardPage() {
                       {activeTab === "map" ? (
                         <div className="h-full flex flex-col">
                           <div className="flex-1 min-h-0">{trackMap()}</div>
-                          {telemetry}
+                          {telemetry()}
                         </div>
                       ) : (
                         otherTab

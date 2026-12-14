@@ -5,29 +5,38 @@ import { Driver, CarData } from "@/types/f1";
 interface Props {
   driver: Driver;
   data: CarData;
+  // Mobile: the driver is already named in the expanded row, and there is no room for DRS.
+  compact?: boolean;
 }
 
-export default function CarTelemetry({ driver, data }: Props) {
+export default function CarTelemetry({ driver, data, compact = false }: Props) {
   const teamColor = driver.teamColor || "#666666";
   const drsActive = data.drs >= 10;
   const rpmPercent = Math.min((data.rpm / 14000) * 100, 100);
   const isHighRpm = data.rpm > 11500;
 
   return (
-    <div className="h-20 flex items-stretch bg-zinc-950 border-t border-zinc-800 px-3 gap-3">
-      <div
-        style={{ borderLeftColor: teamColor }}
-        className="border-l-[3px] pl-2 flex flex-col justify-center w-14 shrink-0"
-      >
-        <span className="text-[10px] text-zinc-500 tabular-nums">
-          #{driver.driverNumber}
-        </span>
-        <span className="text-sm font-bold text-white leading-tight">
-          {driver.code}
-        </span>
-      </div>
+    <div
+      className={`h-20 flex items-stretch bg-zinc-950 border-t border-zinc-800 px-3 gap-3 ${compact ? "border-l-[3px]" : ""}`}
+      style={compact ? { borderLeftColor: teamColor } : undefined}
+    >
+      {!compact && (
+        <>
+          <div
+            style={{ borderLeftColor: teamColor }}
+            className="border-l-[3px] pl-2 flex flex-col justify-center w-14 shrink-0"
+          >
+            <span className="text-[10px] text-zinc-500 tabular-nums">
+              #{driver.driverNumber}
+            </span>
+            <span className="text-sm font-bold text-white leading-tight">
+              {driver.code}
+            </span>
+          </div>
 
-      <div className="w-px bg-zinc-800 my-3" />
+          <div className="w-px bg-zinc-800 my-3" />
+        </>
+      )}
 
       <div className="flex flex-col items-center justify-center w-10 shrink-0">
         <span
@@ -93,7 +102,7 @@ export default function CarTelemetry({ driver, data }: Props) {
 
       <div className="w-px bg-zinc-800 my-3" />
 
-      <div className="w-32 flex flex-col justify-center gap-1.5 shrink-0">
+      <div className={`${compact ? "w-24" : "w-32"} flex flex-col justify-center gap-1.5 shrink-0`}>
         <div className="flex items-center justify-between">
           <span className="text-[9px] text-zinc-600 uppercase tracking-wide">
             RPM
@@ -118,6 +127,8 @@ export default function CarTelemetry({ driver, data }: Props) {
         </div>
       </div>
 
+      {!compact && (
+      <>
       <div className="w-px bg-zinc-800 my-3" />
 
       <div className="flex flex-col items-center justify-center w-14 shrink-0">
@@ -136,6 +147,8 @@ export default function CarTelemetry({ driver, data }: Props) {
           {drsActive ? "OPEN" : "—"}
         </span>
       </div>
+      </>
+      )}
     </div>
   );
 }
