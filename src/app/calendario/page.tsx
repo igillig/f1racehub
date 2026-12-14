@@ -95,7 +95,7 @@ function RoundCard({
       />
 
       <span
-        className="w-6 flex-none text-center text-sm tabular-nums text-zinc-500 sm:w-8 sm:text-base"
+        className="w-10 mr-1 flex-none text-center text-sm tabular-nums text-zinc-500 sm:mr-0 sm:w-8 sm:text-base"
         style={f1Wide}
       >
         {round}

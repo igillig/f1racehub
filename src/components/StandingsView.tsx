@@ -133,7 +133,7 @@ function TeamLogo({ teamName, colour }: { teamName: string; colour: string }) {
 
 function PositionBadge({ position }: { position: number }) {
   return (
-    <div className="w-10 sm:w-9 flex-none flex flex-col items-center">
+    <div className="w-10 mr-1.5 sm:mr-0 sm:w-9 flex-none flex flex-col items-center">
       <span
         className="text-base sm:text-2xl tabular-nums leading-none text-white"
         style={f1Wide}
@@ -383,7 +383,7 @@ export default function StandingsView({ data }: Props) {
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto max-w-3xl px-4 pb-16 pt-8">
+      <main className="relative z-10 mx-auto max-w-3xl px-2 sm:px-4 pb-16 pt-8">
         <div className="mb-6 text-center">
           <div className="mb-3 flex items-center justify-center gap-3">
             <div className="h-px w-8 bg-primary opacity-70" />

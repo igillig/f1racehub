@@ -47,7 +47,7 @@ export default function ContentPageShell({
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto max-w-3xl px-4 pb-16 pt-8">
+      <main className="relative z-10 mx-auto max-w-3xl px-2 sm:px-4 pb-16 pt-8">
         {children}
       </main>
     </div>
