@@ -15,7 +15,6 @@ export interface ModeBadge {
 interface MobileHeaderProps {
   session: SessionInfo;
   trackStatus: TrackStatusInfo;
-  mode: ModeBadge | null;
   onMenuOpen: () => void;
   delaySeconds: number;
   onDelayChange: (seconds: number) => void;
@@ -28,7 +27,6 @@ const CHEQUERED_STRIPE =
 export default function MobileHeader({
   session,
   trackStatus,
-  mode,
   onMenuOpen,
   delaySeconds,
   onDelayChange,
@@ -43,10 +41,11 @@ export default function MobileHeader({
     ? session.name.replace(/\s+Grand Prix$/i, "")
     : t("session.noActive");
 
-  const progress =
-    isRace && session.currentLap > 0
-      ? `${t("topbar.laps")} ${session.currentLap}${session.totalLaps > 0 ? `/${session.totalLaps}` : ""}`
-      : session.remainingTime || null;
+  // The lap (race) or the time left (practice, qualy) is what the eye looks for first.
+  const lapShown = isRace && session.currentLap > 0;
+  const progress = lapShown
+    ? `${session.currentLap}${session.totalLaps > 0 ? `/${session.totalLaps}` : ""}`
+    : session.remainingTime || null;
 
   return (
     <header className="shrink-0 bg-zinc-950 pt-[env(safe-area-inset-top)]">
@@ -85,7 +84,14 @@ export default function MobileHeader({
           <div className="flex items-center gap-1.5 text-[13px] whitespace-nowrap overflow-hidden">
             {progress && (
               <>
-                <span className="font-data font-semibold tabular-nums text-zinc-100">{progress}</span>
+                {lapShown && (
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    {t("topbar.laps")}
+                  </span>
+                )}
+                <span className="text-lg leading-tight font-data font-bold tabular-nums text-white">
+                  {progress}
+                </span>
                 <span className="text-zinc-500">·</span>
               </>
             )}
@@ -98,14 +104,6 @@ export default function MobileHeader({
           </div>
         </div>
 
-        {mode && (
-          <span
-            className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-yellow-300 border border-yellow-500/40 bg-yellow-500/10"
-            title={mode.title}
-          >
-            {mode.label}
-          </span>
-        )}
 
         <BroadcastDelayControl
           seconds={delaySeconds}

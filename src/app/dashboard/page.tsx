@@ -361,7 +361,6 @@ export default function DashboardPage() {
           <MobileHeader
             session={sessionInfo}
             trackStatus={trackStatus}
-            mode={modeBadge}
             onMenuOpen={() => setDrawerOpen((v) => !v)}
             delaySeconds={delay.seconds}
             onDelayChange={delay.setSeconds}
@@ -377,6 +376,14 @@ export default function DashboardPage() {
                     style={{ height: mapSmall ? "20svh" : "32svh" }}
                   >
                     {trackMap(1.5, 260, true)}
+                    {modeBadge && (
+                      <span
+                        className="absolute left-2 top-2 z-10 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-yellow-300 border border-yellow-500/40 bg-zinc-950/80"
+                        title={modeBadge.title}
+                      >
+                        {modeBadge.label}
+                      </span>
+                    )}
                     <div className="absolute inset-x-0 top-0 z-20 overflow-hidden">
                       <AnimatePresence mode="wait">
                         {latestRaceControlMessage && (
