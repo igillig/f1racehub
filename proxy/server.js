@@ -53,6 +53,17 @@ let currentState = {};
 let sseClients = new Map();
 const LANDING_TTL_MS = 35000;
 const landingViewers = new Map();
+const LANDING_MAX = 50_000;
+// A UUID from the dashboard or "landing-<base36>" from the landing. Anything else is not counted as a browser.
+const CLIENT_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+function validClientId(id) {
+  return typeof id === "string" && CLIENT_ID_RE.test(id) ? id : null;
+}
+function touchLandingViewer(id) {
+  if (!validClientId(id)) return;
+  if (!landingViewers.has(id) && landingViewers.size >= LANDING_MAX) return;
+  landingViewers.set(id, Date.now());
+}
 function pruneLandingViewers() {
   const cutoff = Date.now() - LANDING_TTL_MS;
   for (const [id, ts] of landingViewers) {
@@ -84,6 +95,27 @@ function lookupOpenF1Cache(cacheKey, pathname) {
     console.warn(`[proxy] OpenF1 cache read failed: ${err.message}`);
   }
   return null;
+}
+
+// One upstream request per key: on a cold cache, a crowd arriving together would each hit OpenF1.
+const openf1InFlight = new Map();
+
+function fetchOpenF1Once(cacheKey, pathname, upstreamUrl) {
+  let pending = openf1InFlight.get(cacheKey);
+  if (!pending) {
+    pending = fetch(upstreamUrl, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    })
+      .then(async (r) => {
+        const body = await r.text();
+        if (r.ok) storeOpenF1Cache(cacheKey, pathname, body);
+        return { ok: r.ok, status: r.status, body };
+      })
+      .finally(() => openf1InFlight.delete(cacheKey));
+    openf1InFlight.set(cacheKey, pending);
+  }
+  return pending;
 }
 
 function storeOpenF1Cache(cacheKey, pathname, body) {
@@ -657,11 +689,8 @@ const handleRequest = async (req, res) => {
   const reqUrl = new URL(req.url, "http://localhost");
 
   if (reqUrl.pathname === "/health") {
-    const landingClientId = reqUrl.searchParams.get("clientId");
-    if (landingClientId) {
-      landingViewers.set(landingClientId, Date.now());
-      pruneLandingViewers();
-    }
+    touchLandingViewer(reqUrl.searchParams.get("clientId"));
+    pruneLandingViewers();
     const mode = proxyMode();
     const sections = cachedHealthSections();
 
@@ -694,8 +723,7 @@ const handleRequest = async (req, res) => {
   }
 
   if (reqUrl.pathname === "/status") {
-    const landingClientId = reqUrl.searchParams.get("clientId");
-    if (landingClientId) landingViewers.set(landingClientId, Date.now());
+    touchLandingViewer(reqUrl.searchParams.get("clientId"));
     pruneLandingViewers();
     const replaySession = replaySessionInfo();
     res.writeHead(200, {
@@ -715,7 +743,7 @@ const handleRequest = async (req, res) => {
 
   if (reqUrl.pathname === "/api/sse") {
     const clientId =
-      reqUrl.searchParams.get("clientId") ||
+      validClientId(reqUrl.searchParams.get("clientId")) ||
       `anon-${Date.now()}-${Math.random()}`;
 
     const requested = Number(reqUrl.searchParams.get("delay"));
@@ -936,14 +964,9 @@ const handleRequest = async (req, res) => {
       return;
     }
     try {
-      const headers = { Accept: "application/json" };
-      const upstreamRes = await fetch(upstreamUrl, {
-        headers,
-        signal: AbortSignal.timeout(8000),
-      });
-      const body = await upstreamRes.text();
+      const upstreamRes = await fetchOpenF1Once(cacheKey, passthrough, upstreamUrl);
+      const body = upstreamRes.body;
       if (upstreamRes.ok) {
-        storeOpenF1Cache(cacheKey, passthrough, body);
         sendJSON(200, body, { "X-Cache": "MISS" });
         return;
       }
