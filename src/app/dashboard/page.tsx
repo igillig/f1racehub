@@ -288,8 +288,9 @@ export default function DashboardPage() {
   const activeDriver = activeNum ? drivers.find((d) => d.driverNumber === activeNum) : null;
   const activeTelemetry = activeNum ? carData[activeNum] : null;
 
-  const trackMap = (
+  const trackMap = (markerScale?: number) => (
     <TrackMap
+      markerScale={markerScale}
       drivers={drivers}
       circuitKey={sessionInfo.circuitKey}
       trackStatus={trackStatus}
@@ -368,7 +369,7 @@ export default function DashboardPage() {
                     className="relative shrink-0 border-b border-zinc-800 transition-[height] duration-300"
                     style={{ height: mapSmall ? "20svh" : "32svh" }}
                   >
-                    {trackMap}
+                    {trackMap(1.5)}
                     <button
                       onClick={() => setMapSmall((v) => !v)}
                       aria-label={t(mapSmall ? "map.grow" : "map.shrink")}
@@ -383,7 +384,7 @@ export default function DashboardPage() {
                       <AlertStrip alert={latestAlert} />
                     </div>
                   )}
-                  <div className="flex-1 min-h-0 p-2">
+                  <div className="flex-1 min-h-0">
                     <MobileTimingBoard
                       drivers={drivers}
                       sessionName={sessionInfo.sessionName}
@@ -475,7 +476,7 @@ export default function DashboardPage() {
                     <div className="flex-1 min-h-0 overflow-hidden">
                       {activeTab === "map" ? (
                         <div className="h-full flex flex-col">
-                          <div className="flex-1 min-h-0">{trackMap}</div>
+                          <div className="flex-1 min-h-0">{trackMap()}</div>
                           {telemetry}
                         </div>
                       ) : (

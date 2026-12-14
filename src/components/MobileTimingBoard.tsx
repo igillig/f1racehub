@@ -430,7 +430,7 @@ export default function MobileTimingBoard({
   return (
     <div
       ref={cardRef}
-      className="h-full flex flex-col bg-zinc-900/30 border border-zinc-800 rounded-lg overflow-hidden"
+      className="h-full flex flex-col bg-zinc-950 overflow-hidden"
     >
       <div className="flex items-center gap-0 px-2 py-1 border-b border-zinc-800/80 bg-zinc-950/60 shrink-0">
         <span className="w-5 flex-shrink-0 text-center text-[10px] tracking-widest text-zinc-400 uppercase">#</span>

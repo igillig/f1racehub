@@ -51,6 +51,7 @@ interface TrackMapProps {
   hoveredDriverNumber?: string | null;
   weather?: WeatherData;
   streamEpoch?: number;
+  markerScale?: number;
 }
 
 const SPACE = 1000;
@@ -216,6 +217,7 @@ export default function TrackMap({
   hoveredDriverNumber,
   weather,
   streamEpoch = 0,
+  markerScale = 1,
 }: TrackMapProps) {
   const { t } = useLanguage();
   const { view, update: updateView, reset: resetView } = useMapView();
@@ -1277,12 +1279,16 @@ export default function TrackMap({
             return (
               <g
                 key={`car.${driver.driverNumber}`}
-                transform={`translate(${x}, ${y})`}
+                transform={`translate(${x}, ${y}) scale(${markerScale})`}
               >
                 <text
                   fontWeight="bold"
                   fontSize={300}
                   fill={teamColor}
+                  stroke="#0b0b0c"
+                  strokeWidth={70}
+                  paintOrder="stroke"
+                  strokeLinejoin="round"
                   x={150}
                   y={-120}
                   style={{
@@ -1341,6 +1347,8 @@ export default function TrackMap({
                 <circle
                   r={120}
                   fill={teamColor}
+                  stroke="#0b0b0c"
+                  strokeWidth={45}
                   style={{
                     transform: isHovered ? "scale(1.4)" : "scale(1)",
                     transformBox: "fill-box",

@@ -1,5 +1,7 @@
 "use client";
 
+import { useLanguage } from "@/contexts/LanguageContext";
+
 import { WeatherData } from "@/types/f1";
 
 function TemperatureGauge({
@@ -129,8 +131,24 @@ function HumidityGauge({ value }: { value: number }) {
   );
 }
 
+function WeatherLine({ weather }: { weather: WeatherData }) {
+  const { t } = useLanguage();
+  return (
+    <div className="sm:hidden absolute left-2 bottom-2 z-10 flex items-center gap-2 rounded-md bg-zinc-950/80 px-2 py-1 text-xs font-semibold tabular-nums text-zinc-200">
+      <span>{t("weather.trackShort")} {Math.round(weather.trackTemp)}°</span>
+      <span className="text-zinc-500">·</span>
+      <span>{t("weather.airShort")} {Math.round(weather.airTemp)}°</span>
+      <span className="text-zinc-500">·</span>
+      <span>{Math.round(weather.humidity)}%</span>
+      {weather.rainfall && <span className="text-sky-400">{t("weather.rainShort")}</span>}
+    </div>
+  );
+}
+
 export default function WeatherOverlay({ weather }: { weather: WeatherData }) {
   return (
+    <>
+    <WeatherLine weather={weather} />
     <div className="hidden sm:flex absolute top-2 left-2 z-10 gap-3">
       <TemperatureGauge
         value={Math.round(weather.trackTemp)}
@@ -146,5 +164,6 @@ export default function WeatherOverlay({ weather }: { weather: WeatherData }) {
       />
       <HumidityGauge value={Math.round(weather.humidity)} />
     </div>
+    </>
   );
 }
