@@ -289,7 +289,8 @@ setInterval(() => {
   lastReported = { skipped: delivery.skipped, dropped: delivery.dropped };
 }, 10_000).unref();
 
-// Control events go out immediately and are never skipped: a missed reset leaves the old session on screen.
+// A reset always goes out (a missed one leaves the old session on screen, and it is tiny). An initial is the
+// whole state: a backed-up client gets it as its next full frame instead of piling it up.
 function broadcastSSE(event, data) {
   lastBroadcastAt = Date.now();
 
@@ -307,12 +308,16 @@ function broadcastSSE(event, data) {
   streamBuffer.record(frame, ts);
   for (const [clientId, connections] of sseClients) {
     for (const client of connections) {
-      try {
-        client.write(frame);
+      if (event === "reset") {
+        try {
+          client.write(frame);
+        } catch (err) {
+          connections.delete(client);
+        }
+      } else if (writeFrame(client, frame)) {
         client._needsFull = false;
-      } catch (err) {
-        connections.delete(client);
       }
+      if (client.destroyed || client.writableEnded) connections.delete(client);
     }
     if (connections.size === 0) sseClients.delete(clientId);
   }
