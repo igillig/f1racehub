@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
+import { Radio } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 
 export interface AlertData {
@@ -50,7 +51,17 @@ function LoadingIcon() {
 
 const FRESH_MS = 6000;
 
-export default function AlertStrip({ alert, toast = false }: { alert: AlertData; toast?: boolean }) {
+export default function AlertStrip({
+  alert,
+  toast = false,
+  onPlayingChange,
+  onReadTime,
+}: {
+  alert: AlertData;
+  toast?: boolean;
+  onPlayingChange?: (playing: boolean) => void;
+  onReadTime?: (ms: number) => void;
+}) {
   const { t } = useLanguage();
   const textRef = useRef<HTMLSpanElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -120,6 +131,14 @@ export default function AlertStrip({ alert, toast = false }: { alert: AlertData;
   const t2 = overflow > 0 ? (pauseDuration + scrollDuration) / totalDuration : 0;
   const t3 = overflow > 0 ? (pauseDuration + scrollDuration + pauseDuration) / totalDuration : 0;
 
+  useEffect(() => {
+    onPlayingChange?.(playback !== "idle");
+  }, [playback, onPlayingChange]);
+
+  useEffect(() => {
+    onReadTime?.(overflow > 0 ? (pauseDuration * 2 + scrollDuration) * 1000 : 0);
+  }, [overflow, scrollDuration, onReadTime]);
+
   const time = (() => {
     try {
       return new Date(alert.time).toLocaleTimeString([], {
@@ -177,9 +196,13 @@ export default function AlertStrip({ alert, toast = false }: { alert: AlertData;
         </span>
       )}
 
-      <span className={`px-1.5 py-0.5 rounded bg-zinc-800 text-[11px] uppercase tracking-wide font-medium shrink-0 ${alert.color}`}>
-        {alert.label}
-      </span>
+      {alert.audio ? (
+        <Radio size={toast ? 20 : 16} className={`shrink-0 ${alert.color}`} aria-label={alert.label} />
+      ) : (
+        <span className={`px-1.5 py-0.5 rounded bg-zinc-800 text-[11px] uppercase tracking-wide font-medium shrink-0 ${alert.color}`}>
+          {alert.label}
+        </span>
+      )}
 
       {alert.audio ? (
         <button
@@ -199,14 +222,11 @@ export default function AlertStrip({ alert, toast = false }: { alert: AlertData;
         alert.icon && <span className="shrink-0">{alert.icon}</span>
       )}
 
-      {toast ? (
-        <p className="flex-1 min-w-0 text-zinc-100 leading-snug line-clamp-3">{alert.text}</p>
-      ) : (
       <div ref={containerRef} className="flex-1 min-w-0 overflow-hidden">
         <motion.span
           key={alert.text}
           ref={textRef}
-          className="text-zinc-300 whitespace-nowrap inline-block"
+          className={`${toast ? "text-zinc-100" : "text-zinc-300"} whitespace-nowrap inline-block`}
           animate={overflow > 0 ? {
             x: [0, 0, -overflow, -overflow, 0],
           } : { x: 0 }}
@@ -220,9 +240,8 @@ export default function AlertStrip({ alert, toast = false }: { alert: AlertData;
           {alert.text}
         </motion.span>
       </div>
-      )}
 
-      <span className="text-zinc-500 shrink-0">{time}</span>
+      {!toast && <span className="text-zinc-500 shrink-0">{time}</span>}
 
       {playback !== "idle" && (
         <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-zinc-800">

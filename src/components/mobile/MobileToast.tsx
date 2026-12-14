@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import AlertStrip, { type AlertData } from "@/components/AlertStrip";
 
@@ -14,19 +14,40 @@ export default function MobileToast({ alert }: { alert: AlertData | null }) {
   const seen = useRef<string | null>(null);
   const [shown, setShown] = useState<AlertData | null>(null);
   const [holding, setHolding] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [readMs, setReadMs] = useState(0);
+  const onReadTime = useCallback((ms: number) => setReadMs(ms), []);
+  const playingRef = useRef(false);
+  const pending = useRef<AlertData | null>(null);
 
   useEffect(() => {
     if (seen.current === key) return;
     seen.current = key;
     if (!alert || Date.now() - Date.parse(alert.time) > FRESH_WINDOW_MS) return;
+    if (playingRef.current) {
+      pending.current = alert;
+      return;
+    }
+    setReadMs(0);
     setShown(alert);
   }, [key, alert]);
 
+  // A clip that arrives mid-playback waits instead of cutting the audio.
   useEffect(() => {
-    if (!shown || holding) return;
-    const timer = setTimeout(() => setShown(null), SHOW_MS);
+    playingRef.current = playing;
+    if (playing || !pending.current) return;
+    const next = pending.current;
+    pending.current = null;
+    setReadMs(0);
+    setShown(next);
+  }, [playing]);
+
+  // Stays while the clip plays, and long enough for the text to scroll through once.
+  useEffect(() => {
+    if (!shown || holding || playing) return;
+    const timer = setTimeout(() => setShown(null), Math.max(SHOW_MS, readMs + 1500));
     return () => clearTimeout(timer);
-  }, [shown, holding]);
+  }, [shown, holding, playing, readMs]);
 
   return (
     <AnimatePresence>
@@ -41,14 +62,17 @@ export default function MobileToast({ alert }: { alert: AlertData | null }) {
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0, bottom: 0.6 }}
           onDragEnd={(_, info) => {
-            if (info.offset.y > 40) setShown(null);
+            if (info.offset.y > 40) {
+              setPlaying(false);
+              setShown(null);
+            }
           }}
           onPointerDown={() => setHolding(true)}
           onPointerUp={() => setHolding(false)}
           onPointerCancel={() => setHolding(false)}
           className="absolute inset-x-0 bottom-0 z-30 touch-none"
         >
-          <AlertStrip alert={shown} toast />
+          <AlertStrip alert={shown} toast onPlayingChange={setPlaying} onReadTime={onReadTime} />
         </motion.div>
       )}
     </AnimatePresence>
