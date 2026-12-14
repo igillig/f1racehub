@@ -47,6 +47,43 @@ export function sessionLabel(session: SessionInfo, t: Translate): string {
   }
 }
 
+export function FiaBanner({
+  message,
+  onComplete,
+  className = "",
+}: {
+  message: { category?: string; message: string };
+  onComplete?: () => void;
+  className?: string;
+}) {
+  const { t, language } = useLanguage();
+  const text = `${raceControlCategory(message.category, t)}: ${translateRaceControl(message.message, language)}`;
+  return (
+    <div
+      className={`text-black rounded flex items-stretch max-w-3xl w-full shadow-lg overflow-hidden transform-gpu animate-in fade-in slide-in-from-top-2 duration-500 ${className}`}
+    >
+      <div className="flex-shrink-0 bg-[#003063] px-3 lg:px-4 flex items-center justify-center rounded-l">
+        <img
+          src="/images/fia-footer-logo.png"
+          alt="FIA"
+          className="h-5 lg:h-7 w-auto object-contain brightness-0 invert"
+        />
+      </div>
+      <div
+        className="flex items-center flex-1 min-w-0 px-3 py-2 lg:px-5 lg:py-3 bg-zinc-100 rounded-r"
+        style={{ fontFamily: "'Formula1 Display', sans-serif" }}
+      >
+        <ScrollingText
+          text={text}
+          className="text-xs lg:text-sm uppercase tracking-wide w-full"
+          pauseSeconds={3}
+          onComplete={onComplete}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function getCountryCode(country: string): string {
   return COUNTRY_CODES[country] || "un";
 }
@@ -78,7 +115,7 @@ export default function TopBar({
   // The message is authoritative; the numeric code can lag behind it.
   const effectiveColor = statusInfo.color;
   const isRace = session.type === "Race" || session.type === "Sprint";
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
 
   const getTrackStatusText = () => trackStatusText(trackStatus, t);
 
@@ -165,34 +202,11 @@ export default function TopBar({
           </div>
         </div>
 
-        {latestRaceControlMessage &&
-          (() => {
-            const bannerText = `${raceControlCategory(latestRaceControlMessage.category, t)}: ${translateRaceControl(latestRaceControlMessage.message, language)}`;
-            return (
-              <div className="hidden lg:flex flex-1 min-w-0 overflow-hidden items-center justify-center px-4 animate-in fade-in slide-in-from-top-2 duration-500">
-                <div className="text-black rounded flex items-stretch max-w-3xl w-full shadow-lg overflow-hidden transform-gpu">
-                  <div className="flex-shrink-0 bg-[#003063] px-4 flex items-center justify-center rounded-l">
-                    <img
-                      src="/images/fia-footer-logo.png"
-                      alt="FIA"
-                      className="h-7 w-auto object-contain brightness-0 invert"
-                    />
-                  </div>
-                  <div
-                    className="flex items-center flex-1 min-w-0 px-5 py-3 bg-zinc-100 rounded-r"
-                    style={{ fontFamily: "'Formula1 Display', sans-serif" }}
-                  >
-                    <ScrollingText
-                      text={bannerText}
-                      className="text-sm uppercase tracking-wide w-full"
-                      pauseSeconds={3}
-                      onComplete={onBannerComplete}
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
+        {latestRaceControlMessage && (
+          <div className="hidden lg:flex flex-1 min-w-0 overflow-hidden items-center justify-center px-4">
+            <FiaBanner message={latestRaceControlMessage} onComplete={onBannerComplete} />
+          </div>
+        )}
 
         <div className="flex items-center gap-2 sm:gap-4 flex-shrink-0">
           <div className="hidden sm:flex items-center gap-2 sm:gap-3">

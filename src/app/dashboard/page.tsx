@@ -5,13 +5,14 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Maximize2, Minimize2 } from "lucide-react";
 import AlertStrip from "@/components/AlertStrip";
 import Image from "next/image";
-import TopBar from "@/components/TopBar";
+import TopBar, { FiaBanner } from "@/components/TopBar";
 import TimingBoard from "@/components/TimingBoard";
 import MobileTimingBoard from "@/components/MobileTimingBoard";
 import TrackMap from "@/components/TrackMap";
 import PanelTabs, { type PanelTab } from "@/components/PanelTabs";
 import MobileHeader, { type ModeBadge } from "@/components/mobile/MobileHeader";
 import MobileTabBar from "@/components/mobile/MobileTabBar";
+import MobileToast from "@/components/mobile/MobileToast";
 import TeamRadios from "@/components/TeamRadios";
 import RaceControl from "@/components/RaceControl";
 import TrackViolations from "@/components/TrackViolations";
@@ -117,6 +118,39 @@ export default function DashboardPage() {
     return "#a1a1aa";
   };
 
+  const radioAlert = (() => {
+    const radio = teamRadios[0];
+    if (!radio) return null;
+    const driver = drivers.find((d) => d.driverNumber === radio.racingNumber);
+    const who = driver ? driver.code : `#${radio.racingNumber}`;
+    const turns = radioTurns(radio, language);
+    const spoken =
+      turns.length > 1
+        ? turns
+            .map((turn) => {
+              const tag =
+                turn.speaker === "driver"
+                  ? `${who}:`
+                  : turn.speaker === "engineer"
+                    ? t("teamRadios.engineer")
+                    : "";
+              return `${tag} “${turn.text}”`.trim();
+            })
+            .join(" · ")
+        : turns[0]
+          ? `${who}: “${turns[0].text}”`
+          : "";
+    return {
+      label: t("alert.radio"),
+      text: spoken || who,
+      time: radio.utc,
+      icon: "📻" as string | null,
+      color: "text-purple-400",
+      audio: radio.path,
+      accent: driver?.teamColor || "#a78bfa",
+    };
+  })();
+
   const latestAlert = (() => {
     const isRace = /^(Race|Sprint)$/i.test(sessionInfo.sessionName);
     const allMsgs = raceControlMessages.filter(
@@ -145,36 +179,7 @@ export default function DashboardPage() {
       Date.now() - radioTime < RADIO_DWELL_MS &&
       !(msg && majorMessage(msg.message));
 
-    if (radio && (radioTime > msgTime || radioIsFresh)) {
-      const driver = drivers.find((d) => d.driverNumber === radio.racingNumber);
-      const who = driver ? driver.code : `#${radio.racingNumber}`;
-      const turns = radioTurns(radio, language);
-      const spoken =
-        turns.length > 1
-          ? turns
-              .map((turn) => {
-                const tag =
-                  turn.speaker === "driver"
-                    ? `${who}:`
-                    : turn.speaker === "engineer"
-                      ? t("teamRadios.engineer")
-                      : "";
-                return `${tag} “${turn.text}”`.trim();
-              })
-              .join(" · ")
-          : turns[0]
-            ? `${who}: “${turns[0].text}”`
-            : "";
-      return {
-        label: t("alert.radio"),
-        text: spoken || who,
-        time: radio.utc,
-        icon: "📻" as string | null,
-        color: "text-purple-400",
-        audio: radio.path,
-        accent: driver?.teamColor || "#a78bfa",
-      };
-    }
+    if (radio && (radioTime > msgTime || radioIsFresh)) return radioAlert;
 
     if (!msg) return null;
     const m = msg.message;
@@ -288,9 +293,10 @@ export default function DashboardPage() {
   const activeDriver = activeNum ? drivers.find((d) => d.driverNumber === activeNum) : null;
   const activeTelemetry = activeNum ? carData[activeNum] : null;
 
-  const trackMap = (markerScale?: number) => (
+  const trackMap = (markerScale?: number, defaultTrackWidth?: number) => (
     <TrackMap
       markerScale={markerScale}
+      defaultTrackWidth={defaultTrackWidth}
       drivers={drivers}
       circuitKey={sessionInfo.circuitKey}
       trackStatus={trackStatus}
@@ -362,14 +368,19 @@ export default function DashboardPage() {
           />
           <div className="flex-1 min-h-0 flex overflow-hidden">
             {drawer}
-            <main className="flex-1 min-w-0 min-h-0 flex flex-col" onClick={closeDrawer}>
+            <main className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden" onClick={closeDrawer}>
               {activeTab === "map" ? (
                 <>
                   <section
                     className="relative shrink-0 border-b border-zinc-800 transition-[height] duration-300"
                     style={{ height: mapSmall ? "20svh" : "32svh" }}
                   >
-                    {trackMap(1.5)}
+                    {trackMap(1.5, 260)}
+                    {latestRaceControlMessage && (
+                      <div className="absolute inset-x-2 top-2 z-20">
+                        <FiaBanner message={latestRaceControlMessage} onComplete={hideBanner} />
+                      </div>
+                    )}
                     <button
                       onClick={() => setMapSmall((v) => !v)}
                       aria-label={t(mapSmall ? "map.grow" : "map.shrink")}
@@ -379,11 +390,6 @@ export default function DashboardPage() {
                     </button>
                   </section>
                   {telemetry}
-                  {latestAlert && (
-                    <div className="shrink-0 px-2 pt-2">
-                      <AlertStrip alert={latestAlert} />
-                    </div>
-                  )}
                   <div className="flex-1 min-h-0">
                     <MobileTimingBoard
                       drivers={drivers}
@@ -398,6 +404,7 @@ export default function DashboardPage() {
               ) : (
                 <div className="flex-1 min-h-0 overflow-hidden">{otherTab}</div>
               )}
+              {activeTab !== "radio" && <MobileToast alert={radioAlert} />}
             </main>
           </div>
           <MobileTabBar activeTab={activeTab} onSelect={selectTab} />

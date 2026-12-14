@@ -50,7 +50,7 @@ function LoadingIcon() {
 
 const FRESH_MS = 6000;
 
-export default function AlertStrip({ alert }: { alert: AlertData }) {
+export default function AlertStrip({ alert, toast = false }: { alert: AlertData; toast?: boolean }) {
   const { t } = useLanguage();
   const textRef = useRef<HTMLSpanElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -132,9 +132,15 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
 
   return (
     <div
-      className="relative shrink-0 flex items-center gap-2 px-3 py-1.5 min-h-[38px] lg:py-2.5 lg:min-h-[52px] border rounded-lg text-xs lg:text-[13px] overflow-hidden transition-[background-color,border-color,box-shadow] duration-700"
+      className={
+        toast
+          ? "relative flex items-center gap-2.5 px-3 py-3 border-t text-sm bg-zinc-900 overflow-hidden"
+          : "relative shrink-0 flex items-center gap-2 px-3 py-1.5 min-h-[38px] lg:py-2.5 lg:min-h-[52px] border rounded-lg text-xs lg:text-[13px] overflow-hidden transition-[background-color,border-color,box-shadow] duration-700"
+      }
       style={
-        fresh
+        toast
+          ? { borderTopColor: accent, boxShadow: `0 -8px 24px -8px ${accent}66` }
+          : fresh
           ? {
               borderColor: accent,
               backgroundColor: `${accent}1a`,
@@ -158,7 +164,7 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
         }}
       />
 
-      {fresh && (
+      {fresh && !toast && (
         <span className="relative shrink-0 flex h-2 w-2">
           <span
             className="absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping"
@@ -193,6 +199,9 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
         alert.icon && <span className="shrink-0">{alert.icon}</span>
       )}
 
+      {toast ? (
+        <p className="flex-1 min-w-0 text-zinc-100 leading-snug line-clamp-3">{alert.text}</p>
+      ) : (
       <div ref={containerRef} className="flex-1 min-w-0 overflow-hidden">
         <motion.span
           key={alert.text}
@@ -211,6 +220,7 @@ export default function AlertStrip({ alert }: { alert: AlertData }) {
           {alert.text}
         </motion.span>
       </div>
+      )}
 
       <span className="text-zinc-500 shrink-0">{time}</span>
 

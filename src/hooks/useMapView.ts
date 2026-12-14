@@ -64,8 +64,8 @@ function sanitise(raw: unknown): Partial<MapView> {
   return clean;
 }
 
-export function useMapView() {
-  const [view, setView] = useState<MapView>(DEFAULT_MAP_VIEW);
+export function useMapView(defaultWidth = DEFAULT_MAP_VIEW.width) {
+  const [view, setView] = useState<MapView>(() => ({ ...DEFAULT_MAP_VIEW, width: defaultWidth }));
 
   useEffect(() => {
     try {
@@ -88,12 +88,12 @@ export function useMapView() {
   }, []);
 
   const reset = useCallback(() => {
-    setView(DEFAULT_MAP_VIEW);
+    setView({ ...DEFAULT_MAP_VIEW, width: defaultWidth });
     try {
       window.localStorage.removeItem(STORAGE_KEY);
     } catch {
     }
-  }, []);
+  }, [defaultWidth]);
 
   return { view, update, reset };
 }

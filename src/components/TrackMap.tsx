@@ -52,6 +52,7 @@ interface TrackMapProps {
   weather?: WeatherData;
   streamEpoch?: number;
   markerScale?: number;
+  defaultTrackWidth?: number;
 }
 
 const SPACE = 1000;
@@ -218,9 +219,10 @@ export default function TrackMap({
   weather,
   streamEpoch = 0,
   markerScale = 1,
+  defaultTrackWidth,
 }: TrackMapProps) {
   const { t } = useLanguage();
-  const { view, update: updateView, reset: resetView } = useMapView();
+  const { view, update: updateView, reset: resetView } = useMapView(defaultTrackWidth);
 
   const toScreen = useCallback(
     (x: number, y: number, a: number, px: number, py: number) => {
