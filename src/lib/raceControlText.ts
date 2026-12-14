@@ -1,0 +1,197 @@
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+type Rule = [RegExp, string | ((...groups: string[]) => string)];
+
+// Built from every race control message of 2025–2026 (16.7k, F1's static archive). The FIA composes
+// them from fixed pieces ("FIA STEWARDS:" + place + "INCIDENT INVOLVING CAR x" + verdict + reason),
+// so rules translate pieces, longest first, and anything unknown stays in English.
+const SESSION_ES: Record<string, string> = {
+  "F1 RACE": "LA CARRERA",
+  "F1 SPRINT": "EL SPRINT",
+  "F1 QUALIFYING": "LA CLASIFICACIÓN",
+  "F1 QUALIFYING SESSION": "LA CLASIFICACIÓN",
+  "F1 SPRINT QUALIFYING": "LA CLASIFICACIÓN SPRINT",
+  "F1 FIRST PRACTICE SESSION": "LA PRÁCTICA 1",
+  "F1 SECOND PRACTICE SESSION": "LA PRÁCTICA 2",
+  "F1 THIRD PRACTICE SESSION": "LA PRÁCTICA 3",
+};
+
+function sessionEs(name: string): string {
+  const practice = /^F1 FREE PRACTICE (\d)$/.exec(name);
+  if (practice) return `LA PRÁCTICA ${practice[1]}`;
+  return SESSION_ES[name] ?? name;
+}
+
+const RULES_ES: Rule[] = [
+  // Whole messages and fixed phrases.
+  [/\bGREEN LIGHT - PIT EXIT OPEN\b/g, "LUZ VERDE - SALIDA DE BOXES ABIERTA"],
+  [/\bFIRST CAR TO TAKE THE FLAG\b/g, "PRIMER AUTO EN RECIBIR LA BANDERA"],
+  [/\bRED FLAG - RACE SUSPENDED\b/g, "BANDERA ROJA - CARRERA SUSPENDIDA"],
+  [/\bALL PASS HOLDERS MAY ACCESS THE PIT LANE\b/g, "TODOS LOS ACREDITADOS PUEDEN ENTRAR AL PIT LANE"],
+  [/\b(LIGHT BLUE|PINK|BLUE|RED|YELLOW|GREEN|ORANGE|WHITE) HEAD PADDING MATERIAL MUST BE USED\b/g,
+    (_m, color) => `SE DEBE USAR EL PROTECTOR DE CABEZA ${({ "LIGHT BLUE": "CELESTE", PINK: "ROSA", BLUE: "AZUL", RED: "ROJO", YELLOW: "AMARILLO", GREEN: "VERDE", ORANGE: "NARANJA", WHITE: "BLANCO" } as Record<string, string>)[color] ?? color}`],
+  [/\bAWNINGS MAY BE USED\b/g, "SE PUEDEN USAR TOLDOS"],
+  [/\bRISK OF RAIN FOR (?:THE )?(.+?) IS (\d+) ?%/g, (_m, s, p) => `PROBABILIDAD DE LLUVIA PARA ${sessionEs(s)}: ${p}%`],
+  [/\b(SESSION|RACE|SPRINT) WILL RESUME AT (\d{1,2}:\d{2})/g,
+    (_m, s, t) => `${({ SESSION: "LA SESIÓN", RACE: "LA CARRERA", SPRINT: "EL SPRINT" } as Record<string, string>)[s]} SE REANUDA A LAS ${t}`],
+  [/\b(S?Q\d) WILL (START|RESUME) AT (\d{1,2}:\d{2})/g,
+    (_m, q, v, t) => `LA ${q} ${v === "START" ? "EMPIEZA" : "SE REANUDA"} A LAS ${t}`],
+  [/\bSTART OF (S?Q\d) WILL BE DELAYED\b/g, "SE DEMORA EL INICIO DE LA $1"],
+  [/\bSTART OF (?:THE )?(QUALIFYING|SESSION|RACE|SPRINT) WILL BE DELAYED\b/g,
+    (_m, s) => `SE DEMORA EL INICIO ${({ QUALIFYING: "DE LA CLASIFICACIÓN", SESSION: "DE LA SESIÓN", RACE: "DE LA CARRERA", SPRINT: "DEL SPRINT" } as Record<string, string>)[s]}`],
+  [/\bSESSION WILL START AT (\d{1,2}:\d{2})/g, "LA SESIÓN EMPIEZA A LAS $1"],
+  [/\bFORMATION LAP WILL START AT (\d{1,2}:\d{2})/g, "LA VUELTA DE FORMACIÓN EMPIEZA A LAS $1"],
+  [/\bFORMATION LAP WILL BE STARTED BEHIND THE SAFETY CAR\b/g, "LA VUELTA DE FORMACIÓN SE HARÁ DETRÁS DEL SAFETY CAR"],
+  [/\bSAFETY CAR WILL USE START\/FINISH STRAIGHT\b/g, "EL SAFETY CAR USARÁ LA RECTA PRINCIPAL"],
+  [/\bALL CARS THROUGH THE PIT LANE\b/g, "TODOS LOS AUTOS POR EL PIT LANE"],
+  [/\bTRACK TEST COMPLETED\b/g, "PRUEBA DE PISTA COMPLETADA"],
+  [/\bWET TRACK\b/g, "PISTA MOJADA"],
+  [/\bLAPPED CARS MAY NOW OVERTAKE THE SAFETY CAR\b/g, "LOS AUTOS DOBLADOS YA PUEDEN SUPERAR AL SAFETY CAR"],
+  [/\bDELAYED START\b/g, "LARGADA DEMORADA"],
+  [/\bSTANDING START\b/g, "LARGADA DETENIDA"],
+  [/\bROLLING START\b/g, "LARGADA LANZADA"],
+  [/\bEXTRA FORMATION LAP\b/g, "VUELTA DE FORMACIÓN EXTRA"],
+  [/\bRACE START\b/g, "LARGADA"],
+  [/\bSTART ORDER: ORIGINAL GRID\b/g, "ORDEN DE LARGADA: GRILLA ORIGINAL"],
+  [/\bLOW GRIP CONDITIONS\b/g, "CONDICIONES DE POCO AGARRE"],
+  [/\bNORMAL GRIP CONDITIONS\b/g, "CONDICIONES DE AGARRE NORMAL"],
+  [/\bLOW GRIP DELTA ACTIVE\b/g, "DELTA DE POCO AGARRE ACTIVO"],
+  [/\bNORMAL GRIP DELTA ACTIVE\b/g, "DELTA DE AGARRE NORMAL ACTIVO"],
+  [/\bMEDICAL CAR DEPLOYED\b/g, "AUTO MÉDICO EN PISTA"],
+  [/\bRECOVERY VEHICLE ON TRACK\b/g, "GRÚA EN PISTA"],
+  [/\bMARSHALS ON TRACK\b/g, "COMISARIOS EN PISTA"],
+  [/\bTRACK SURFACE SLIPPERY\b/g, "PISTA RESBALADIZA"],
+  [/\bSAFETY CAR LIGHTS ON\b/g, "LUCES DEL SAFETY CAR ENCENDIDAS"],
+  [/\bSAFETY CAR IN THIS LAP\b/g, "EL SAFETY CAR ENTRA EN ESTA VUELTA"],
+  [/\b(VIRTUAL SAFETY CAR|SAFETY CAR|VSC) DEPLOYED\b/g, "$1 DESPLEGADO"],
+  [/\b(VIRTUAL SAFETY CAR|SAFETY CAR|VSC) ENDING\b/g, "$1 FINALIZANDO"],
+  [/\b(DRS|OVERTAKE) ENABLED\b/g, "$1 HABILITADO"],
+  [/\b(DRS|OVERTAKE) DISABLED\b/g, "$1 DESHABILITADO"],
+  [/\bIN ZONE (\d+)/g, "EN LA ZONA $1"],
+  [/\bPIT EXIT (OPEN|CLOSED)\b/g, (_m, s) => `SALIDA DE BOXES ${s === "OPEN" ? "ABIERTA" : "CERRADA"}`],
+  [/\bPIT (?:LANE )?ENTRY (OPEN|CLOSED)\b/g, (_m, s) => `ENTRADA A BOXES ${s === "OPEN" ? "ABIERTA" : "CERRADA"}`],
+  [/\bPIT LANE CLEAR\b/g, "PIT LANE DESPEJADO"],
+  [/\bTRACK CLEAR\b/g, "PISTA DESPEJADA"],
+
+  // Reasons that contain a flag, before the flags.
+  [/\bFAILING TO SLOW UNDER (?:DOUBLE )?YELLOW FLAGS?\b/g, "NO REDUCIR LA VELOCIDAD CON AMARILLA"],
+  [/\bYELLOW FLAG INFRINGEMENT\b/g, "INFRACCIÓN DE BANDERA AMARILLA"],
+  [/\bRED FLAG INFRINGEMENT\b/g, "INFRACCIÓN DE BANDERA ROJA"],
+  [/\bIGNORING BLUE FLAGS\b/g, "IGNORAR BANDERAS AZULES"],
+
+  // Flags.
+  [/\bCHEQUERED FLAG\b/g, "BANDERA A CUADROS"],
+  [/\bWAVED BLUE FLAG\b/g, "BANDERA AZUL AGITADA"],
+  [/\bBLACK AND WHITE FLAG\b/g, "BANDERA BLANCA Y NEGRA"],
+  [/\bBLACK AND ORANGE FLAG\b/g, "BANDERA NEGRA Y NARANJA"],
+  [/\bDOUBLE YELLOW(?: FLAGS?)?\b/g, "DOBLE AMARILLA"],
+  [/\b(RED|BLUE|GREEN|BLACK|WHITE|YELLOW) FLAG\b/g,
+    (_m, c) => `BANDERA ${({ RED: "ROJA", BLUE: "AZUL", GREEN: "VERDE", BLACK: "NEGRA", WHITE: "BLANCA", YELLOW: "AMARILLA" } as Record<string, string>)[c]}`],
+  [/\bCLEAR IN TRACK SECTOR\b/g, "DESPEJADO EN EL SECTOR"],
+  [/\bYELLOW IN TRACK SECTOR\b/g, "AMARILLA EN EL SECTOR"],
+  [/\bYELLOW IN PIT LANE\b/g, "AMARILLA EN EL PIT LANE"],
+  [/\bIN TRACK SECTOR\b/g, "EN EL SECTOR"],
+
+  // Deleted and reinstated laps.
+  [/\bTIME (\d+:\d{2}\.\d+) DELETED\b/g, "TIEMPO $1 ELIMINADO"],
+  [/\bLAP DELETED\b/g, "VUELTA ELIMINADA"],
+  [/\bTIME (\d+:\d{2}\.\d+) WILL BE REINSTATED\b/g, "SE RESTITUYE EL TIEMPO $1"],
+  [/\bLAP (\d+) WILL BE REINSTATED\b/g, "SE RESTITUYE LA VUELTA $1"],
+  [/\bWILL BE REINSTATED\b/g, "SE RESTITUYE"],
+  [/\(NEXT LAP PIT\)/g, "(VUELTA SIGUIENTE, BOXES)"],
+  [/\(NEXT LAP\)/g, "(VUELTA SIGUIENTE)"],
+  [/\(PIT\)/g, "(BOXES)"],
+
+  // Penalties.
+  [/\bPENALTY SERVED\b/g, "PENALIZACIÓN CUMPLIDA"],
+  [/\b(\d+) SECOND TIME PENALTY\b/g, "PENALIZACIÓN DE $1 SEGUNDOS"],
+  [/\b(\d+) SECOND STOP\/GO PENALTY\b/g, "STOP AND GO DE $1 SEGUNDOS"],
+  [/\bSTOP-AND-GO PENALTY\b/g, "PENALIZACIÓN DE STOP AND GO"],
+  [/\bDRIVE THROUGH PENALTY\b/g, "PENALIZACIÓN DE DRIVE THROUGH"],
+  [/\b(\d+) PLACE GRID PENALTY\b/g, "$1 PUESTOS DE PENALIZACIÓN EN LA GRILLA"],
+  [/\bREPRIMAND \(DRIVING\)/g, "APERCIBIMIENTO (CONDUCCIÓN)"],
+  [/\bREPRIMAND\b/g, "APERCIBIMIENTO"],
+  [/\bWARNING\b/g, "ADVERTENCIA"],
+  [/\bDISQUALIFIED\b/g, "DESCALIFICADO"],
+
+  // Stewards: place, verdict.
+  [/\bFIA STEWARDS:/g, "COMISARIOS FIA:"],
+  [/\bTURN (\d+) INCIDENT INVOLVING\b/g, "INCIDENTE EN LA CURVA $1 CON"],
+  [/\bLAP (\d+) INCIDENT INVOLVING\b/g, "INCIDENTE EN LA VUELTA $1 CON"],
+  [/\b(S?Q\d|PIT LANE|PIT ENTRY|PIT EXIT) INCIDENT INVOLVING\b/g,
+    (_m, p) => `INCIDENTE EN ${({ "PIT LANE": "EL PIT LANE", "PIT ENTRY": "LA ENTRADA A BOXES", "PIT EXIT": "LA SALIDA DE BOXES" } as Record<string, string>)[p] ?? `LA ${p}`} CON`],
+  [/\bINCIDENT INVOLVING\b/g, "INCIDENTE CON"],
+  [/\bREVIEWED NO FURTHER INVESTIGATION\b/g, "REVISADO, SIN MÁS INVESTIGACIÓN"],
+  [/\bNO FURTHER INVESTIGATION\b/g, "SIN MÁS INVESTIGACIÓN"],
+  [/\bNO FURTHER ACTION\b/g, "SIN MÁS ACCIONES"],
+  [/\bUNDER INVESTIGATION\b/g, "BAJO INVESTIGACIÓN"],
+  [/\bWILL BE INVESTIGATED AFTER THE (SESSION|RACE|SPRINT)\b/g,
+    (_m, s) => `SE INVESTIGARÁ DESPUÉS ${({ SESSION: "DE LA SESIÓN", RACE: "DE LA CARRERA", SPRINT: "DEL SPRINT" } as Record<string, string>)[s]}`],
+  [/\bNOTED\b/g, "ANOTADO"],
+
+  // Stewards: reasons.
+  [/\bFAILING TO FOLLOW RACE DIRECTORS INSTRUCTIONS\b/g, "NO SEGUIR LAS INSTRUCCIONES DEL DIRECTOR DE CARRERA"],
+  [/\bMAXIMUM DELTA TIME\b/g, "TIEMPO DELTA MÁXIMO"],
+  [/\bCAUSING A COLLISION\b/g, "PROVOCAR UNA COLISIÓN"],
+  [/\bLEAVING THE TRACK AND GAINING AN ADVANTAGE\b/g, "SALIR DE LA PISTA Y GANAR VENTAJA"],
+  [/\bFORCING ANOTHER DRIVER OFF THE TRACK\b/g, "SACAR A OTRO PILOTO DE LA PISTA"],
+  [/\bOUT OF POSITION AT SAFETY CAR LINE\b/g, "FUERA DE POSICIÓN EN LA LÍNEA DEL SAFETY CAR"],
+  [/\bSTARTING PROCEDURE INFRINGEMENT\b/g, "INFRACCIÓN DEL PROCEDIMIENTO DE LARGADA"],
+  [/\bPRACTICE START INFRINGEMENT\b/g, "INFRACCIÓN EN LA PRÁCTICA DE LARGADA"],
+  [/\bPRACTICE STARTS\b/g, "PRÁCTICAS DE LARGADA"],
+  [/\bESCAPE ROAD INSTRUCTIONS\b/g, "INSTRUCCIONES DE LA VÍA DE ESCAPE"],
+  [/\bFALSE START\b/g, "LARGADA EN FALSO"],
+  [/\bMOVING BEFORE SIGNAL\b/g, "MOVERSE ANTES DE LA SEÑAL"],
+  [/\bOUT OF POSITION\b/g, "FUERA DE POSICIÓN"],
+  [/\bFAILING TO SERVE TIME PENALTY CORRECTLY\b/g, "NO CUMPLIR BIEN LA PENALIZACIÓN"],
+  [/\bSAFETY CAR INFRINGEMENT\b/g, "INFRACCIÓN BAJO SAFETY CAR"],
+  [/\bPIT LANE INFRINGEMENT\b/g, "INFRACCIÓN EN EL PIT LANE"],
+  [/\bDRS INFRINGEMENT\b/g, "INFRACCIÓN DE DRS"],
+  [/\bSPEEDING IN THE PIT LANE\b/g, "EXCESO DE VELOCIDAD EN EL PIT LANE"],
+  [/\bREVERSING IN THE PIT LANE\b/g, "MARCHA ATRÁS EN EL PIT LANE"],
+  [/\bLEAVING PIT EXIT ON RED LIGHT\b/g, "SALIR DE BOXES CON LUZ ROJA"],
+  [/\bCROSSING THE LINE AT PIT (ENTRY|EXIT)\b/g, (_m, s) => `PISAR LA LÍNEA DE ${s === "ENTRY" ? "ENTRADA" : "SALIDA"} DE BOXES`],
+  [/\bENTERING (?:THE )?FAST LANE BEFORE RESUMPTION TIME ANNOUNCED\b/g, "ENTRAR A LA CALLE RÁPIDA ANTES DEL HORARIO DE REANUDACIÓN"],
+  [/\bLEAVING GARAGE BEFORE RESUMPTION TIME ANNOUNCED\b/g, "SALIR DEL GARAJE ANTES DEL HORARIO DE REANUDACIÓN"],
+  [/\bENTERING (?:THE )?FAST LANE\b/g, "ENTRAR A LA CALLE RÁPIDA"],
+  [/\bDRIVER WEIGHING\b/g, "PESAJE DEL PILOTO"],
+  [/\bMORE THAN ONE CHANGE OF DIRECTION\b/g, "MÁS DE UN CAMBIO DE DIRECCIÓN"],
+  [/\bMOVING UNDER BRAKING\b/g, "MOVERSE EN LA FRENADA"],
+  [/\bDRIVING UNNECESSARILY SLOWLY\b/g, "CONDUCIR INNECESARIAMENTE LENTO"],
+  [/\bDRIVING ERRATICALLY\b/g, "CONDUCCIÓN ERRÁTICA"],
+  [/\bREJOINING UNSAFELY\b/g, "REINCORPORARSE DE FORMA INSEGURA"],
+  [/\bUNSAFE RELEASE\b/g, "LIBERACIÓN INSEGURA"],
+  [/\bUNSAFE CONDITION\b/g, "CONDICIÓN INSEGURA"],
+  [/\bRACE CONTROL TEST\b/g, "PRUEBA DE CONTROL DE CARRERA"],
+  [/\bIMPEDING\b/g, "OBSTACULIZAR"],
+  [/\bTRACK LIMITS\b/g, "LÍMITES DE PISTA"],
+  [/\((\d+)(?:ST|ND|RD|TH) OFFENCE\)/g, "($1ª INFRACCIÓN)"],
+
+  // Cars and places, last: they appear inside everything above.
+  [/\bFOR CARS? (\d+ \([A-Z]{3}\)(?:(?:, | AND )\d+ \([A-Z]{3}\))*)/g,
+    (_m, cars) => `PARA ${cars.includes(" AND ") ? "LOS AUTOS" : "EL AUTO"} ${cars.replace(/ AND /g, " Y ")}`],
+  [/\bCARS (\d+ \([A-Z]{3}\)(?:(?:, | AND )\d+ \([A-Z]{3}\))*)/g, (_m, cars) => `LOS AUTOS ${cars.replace(/ AND /g, " Y ")}`],
+  [/\bALL CARS\b/g, "TODOS LOS AUTOS"],
+  [/\bCON CAR\b/g, "CON EL AUTO"],
+  [/\bCAR (\d+)/g, "AUTO $1"],
+  [/\bAT TURN (\d+)/g, "EN LA CURVA $1"],
+  [/\bTURN (\d+)/g, "CURVA $1"],
+  [/\bLAP (\d+)/g, "VUELTA $1"],
+  [/\bTIMED AT\b/g, "A LAS"],
+];
+
+export function translateRaceControl(message: string, language: "es" | "en"): string {
+  if (language !== "es") return message;
+  return RULES_ES.reduce(
+    (text, [regex, to]) =>
+      typeof to === "string" ? text.replace(regex, to) : text.replace(regex, to as (...a: string[]) => string),
+    message,
+  );
+}
+
+// "Other" is most of what race control says: label it as race control rather than "Other".
+export function raceControlCategory(category: string | undefined, t: Translate): string {
+  if (!category || category === "Other") return t("alert.raceControl");
+  const key = `raceControl.category.${category}`;
+  const label = t(key);
+  return label === key ? category : label;
+}

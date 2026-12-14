@@ -2,6 +2,7 @@
 
 import { RaceControlMessage } from "@/types/f1";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { translateRaceControl } from "@/lib/raceControlText";
 
 interface RaceControlProps {
   messages: RaceControlMessage[];
@@ -33,46 +34,6 @@ function formatTime(utc: string) {
   }
 }
 
-function translateMessage(
-  message: string,
-  t: (key: string, params?: Record<string, string | number>) => string
-): string {
-  let translated = message;
-
-  const patterns = [
-    { regex: /CHEQUERED FLAG/gi, key: "raceControl.flag.chequered" },
-    { regex: /DOUBLE YELLOW FLAG/gi, key: "raceControl.flag.doubleYellow" },
-    { regex: /BLACK AND WHITE FLAG/gi, key: "raceControl.flag.blackWhite" },
-    {
-      regex: /SAFETY CAR DEPLOYED/gi,
-      key: "raceControl.msg.safetyCarDeployed",
-    },
-    { regex: /SAFETY CAR ENDING/gi, key: "raceControl.msg.safetyCarEnding" },
-    { regex: /VSC DEPLOYED/gi, key: "raceControl.msg.vscDeployed" },
-    { regex: /VSC ENDING/gi, key: "raceControl.msg.vscEnding" },
-    // 2026 replaced DRS with OVERTAKE ENABLED/DISABLED; the DRS patterns stay for older replays.
-    { regex: /OVERTAKE ENABLED/gi, key: "raceControl.msg.overtakeEnabled" },
-    { regex: /OVERTAKE DISABLED/gi, key: "raceControl.msg.overtakeDisabled" },
-    { regex: /DRS ENABLED/gi, key: "raceControl.msg.drsEnabled" },
-    { regex: /DRS DISABLED/gi, key: "raceControl.msg.drsDisabled" },
-    { regex: /TRACK LIMITS/gi, key: "raceControl.msg.trackLimits" },
-    { regex: /ALL CLEAR/gi, key: "raceControl.msg.allClear" },
-    { regex: /YELLOW FLAG/gi, key: "raceControl.flag.yellow" },
-    { regex: /GREEN FLAG/gi, key: "raceControl.flag.green" },
-    { regex: /RED FLAG/gi, key: "raceControl.flag.red" },
-    { regex: /BLUE FLAG/gi, key: "raceControl.flag.blue" },
-    { regex: /BLACK FLAG/gi, key: "raceControl.flag.black" },
-    { regex: /\bCLEARED\b/gi, key: "raceControl.msg.cleared" },
-    { regex: /\bCLEAR\b/gi, key: "raceControl.msg.clear" },
-  ];
-
-  patterns.forEach(({ regex, key }) => {
-    translated = translated.replace(regex, t(key));
-  });
-
-  return translated;
-}
-
 function getCategoryStyle(message: string, category?: string): { bg: string; text: string } {
   if (message.includes("RED FLAG")) return { bg: "bg-red-500/20", text: "text-red-400" };
   if (message.includes("DOUBLE YELLOW") || message.includes("YELLOW")) return { bg: "bg-yellow-500/20", text: "text-yellow-400" };
@@ -84,7 +45,7 @@ function getCategoryStyle(message: string, category?: string): { bg: string; tex
 }
 
 export default function RaceControl({ messages }: RaceControlProps) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   return (
     <div className="flex flex-col h-full">
@@ -121,7 +82,7 @@ export default function RaceControl({ messages }: RaceControlProps) {
                   <span className="text-sm">{getFlagIcon(msg.message)}</span>
                 )}
                 <p className="text-sm text-zinc-200 leading-tight">
-                  {translateMessage(msg.message, t)}
+                  {translateRaceControl(msg.message, language)}
                 </p>
               </div>
             </div>

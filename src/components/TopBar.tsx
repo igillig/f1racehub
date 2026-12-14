@@ -5,6 +5,7 @@ import { SessionInfo, TrackStatusInfo } from "@/types/f1";
 import { Badge } from "@/components/ui/badge";
 import { TRACK_STATUS, COUNTRY_CODES } from "@/lib/constants";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { raceControlCategory, translateRaceControl } from "@/lib/raceControlText";
 import ScrollingText from "./ScrollingText";
 import BroadcastDelayControl from "./BroadcastDelayControl";
 
@@ -39,7 +40,7 @@ export default function TopBar({
   // The message is authoritative; the numeric code can lag behind it.
   const effectiveColor = statusInfo.color;
   const isRace = session.type === "Race" || session.type === "Sprint";
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const getTrackStatusText = () => {
     if (trackStatus.message) {
@@ -181,9 +182,7 @@ export default function TopBar({
 
         {latestRaceControlMessage &&
           (() => {
-            const bannerText = latestRaceControlMessage.category
-              ? `${latestRaceControlMessage.category}: ${latestRaceControlMessage.message}`
-              : latestRaceControlMessage.message;
+            const bannerText = `${raceControlCategory(latestRaceControlMessage.category, t)}: ${translateRaceControl(latestRaceControlMessage.message, language)}`;
             return (
               <div className="hidden lg:flex flex-1 min-w-0 overflow-hidden items-center justify-center px-4 animate-in fade-in slide-in-from-top-2 duration-500">
                 <div className="text-black rounded flex items-stretch max-w-3xl w-full shadow-lg overflow-hidden transform-gpu">

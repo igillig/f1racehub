@@ -22,6 +22,7 @@ import { useF1DataSSE } from "@/hooks/useF1DataSSE";
 import { useBroadcastDelay } from "@/hooks/useBroadcastDelay";
 import { usePeriodicReveal } from "@/hooks/usePeriodicReveal";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { translateRaceControl } from "@/lib/raceControlText";
 import { radioTurns } from "@/lib/radioText";
 import { useTimingSplit } from "@/hooks/useTimingSplit";
 import { sectorCounts } from "@/lib/timingDensity";
@@ -177,7 +178,7 @@ export default function DashboardPage() {
       label: isViolation ? t("alert.violations") : t("alert.raceControl"),
       color: isViolation ? "text-orange-400" : "text-zinc-400",
       accent: isViolation ? "#f97316" : alertAccent(m),
-      text: msg.message,
+      text: translateRaceControl(msg.message, language),
       time: msg.utc,
       icon: m.includes("CHEQUERED")
         ? "🏁"
