@@ -139,14 +139,20 @@ function DriverRowMobile({
   return (
     <div
       className={cn(
-        "border-b border-zinc-800/60 last:border-0 transition-colors",
+        "relative border-b border-zinc-800/60 last:border-0 transition-colors",
         inElimZone && "bg-red-950/20",
         eliminated && "opacity-40",
-        (isPinned || isExpanded) && "border-l-2",
       )}
       data-pinned-row={isPinned && !docked ? "true" : undefined}
-      style={isPinned || isExpanded ? { borderLeftColor: teamColor } : undefined}
     >
+      {/* Inset from the edge: flush against it, iPhone bezels and cases swallow it. */}
+      {(isPinned || isExpanded) && (
+        <span
+          aria-hidden="true"
+          className="absolute left-0.5 top-1 bottom-1 z-10 w-[3px] rounded-full pointer-events-none"
+          style={{ backgroundColor: teamColor }}
+        />
+      )}
       <button
         className="w-full flex items-center gap-0 px-2 py-2.5 text-left active:bg-zinc-800/30 transition-colors"
         onClick={() => onToggle(driver.driverNumber)}
