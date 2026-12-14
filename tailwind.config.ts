@@ -73,6 +73,9 @@ const config: Config = {
       fontFamily: {
         mono: ["JetBrains Mono", "Fira Code", "monospace"],
         f1: ["Formula1 Display", "Arial", "sans-serif"],
+        // Mobile: Titillium for names and labels, JetBrains Mono for times.
+        ui: ["var(--font-titillium)", "system-ui", "sans-serif"],
+        data: ["var(--font-jetbrains)", "ui-monospace", "monospace"],
         "f1-wide": ["Formula1 Display Wide", "Arial", "sans-serif"],
       },
       borderRadius: {

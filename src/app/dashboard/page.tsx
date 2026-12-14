@@ -356,7 +356,7 @@ export default function DashboardPage() {
       className="h-dvh overflow-hidden bg-background flex flex-col"
     >
       {isDesktop !== true && (
-        <div className="flex lg:hidden flex-1 min-h-0 flex-col">
+        <div className="flex lg:hidden flex-1 min-h-0 flex-col font-ui">
           <MobileHeader
             session={sessionInfo}
             trackStatus={trackStatus}

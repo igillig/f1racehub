@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { JetBrains_Mono, Titillium_Web } from "next/font/google";
 import { LanguageProvider } from "@/contexts/LanguageContext";
 import { socialMeta } from "@/lib/social";
 import { siteConfig, siteUrl } from "@/lib/site";
@@ -101,6 +102,20 @@ const jsonLd = {
   ],
 };
 
+const titillium = Titillium_Web({
+  subsets: ["latin"],
+  weight: ["400", "600", "700"],
+  display: "swap",
+  variable: "--font-titillium",
+});
+
+const jetbrains = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "600"],
+  display: "swap",
+  variable: "--font-jetbrains",
+});
+
 export default function RootLayout({
   children,
 }: {
@@ -108,7 +123,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="es">
-      <body className="antialiased">
+      <body className={`antialiased ${titillium.variable} ${jetbrains.variable}`}>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

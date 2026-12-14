@@ -85,7 +85,7 @@ export default function MobileHeader({
           <div className="flex items-center gap-1.5 text-[13px] whitespace-nowrap overflow-hidden">
             {progress && (
               <>
-                <span className="font-mono font-semibold tabular-nums text-zinc-100">{progress}</span>
+                <span className="font-data font-semibold tabular-nums text-zinc-100">{progress}</span>
                 <span className="text-zinc-500">·</span>
               </>
             )}
