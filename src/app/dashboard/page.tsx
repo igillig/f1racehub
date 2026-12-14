@@ -22,6 +22,7 @@ import { useF1DataSSE } from "@/hooks/useF1DataSSE";
 import { useBroadcastDelay } from "@/hooks/useBroadcastDelay";
 import { usePeriodicReveal } from "@/hooks/usePeriodicReveal";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { translateRaceControl } from "@/lib/raceControlText";
 import { radioTurns } from "@/lib/radioText";
 import { useTimingSplit } from "@/hooks/useTimingSplit";
@@ -49,6 +50,8 @@ export default function DashboardPage() {
     streamEpoch,
   } = useF1DataSSE({ delayMs: delay.delayMs, ready: delay.ready });
 
+  // Tailwind's lg: only the board that fits is rendered; both until the browser answers.
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<
     "map" | "control" | "violations" | "radio"
@@ -311,45 +314,49 @@ export default function DashboardPage() {
               tableExpanded ? "overflow-y-auto lg:overflow-visible" : ""
             } ${split.dragging ? "select-none" : ""}`}
           >
-          <div
-            className={`lg:hidden ${
-              tableExpanded ? "shrink-0" : "flex-[60] min-h-0"
-            }`}
-          >
-            <MobileTimingBoard
-              drivers={drivers}
-              sessionName={sessionInfo.sessionName}
-              qualifyingPart={sessionInfo.qualifyingPart}
-              hoveredDriverNumber={hoveredDriverNumber}
-              onDriverHover={setHoveredDriverNumber}
-              pinnedDriverNumber={pinnedDriverNumber}
-              onDriverPin={setPinnedDriverNumber}
-              expanded={tableExpanded}
-              onToggleExpand={() => setTableExpanded((v) => !v)}
-              placesShown={places.shown}
-            />
-          </div>
+          {isDesktop !== true && (
+            <div
+              className={`lg:hidden ${
+                tableExpanded ? "shrink-0" : "flex-[60] min-h-0"
+              }`}
+            >
+              <MobileTimingBoard
+                drivers={drivers}
+                sessionName={sessionInfo.sessionName}
+                qualifyingPart={sessionInfo.qualifyingPart}
+                hoveredDriverNumber={hoveredDriverNumber}
+                onDriverHover={setHoveredDriverNumber}
+                pinnedDriverNumber={pinnedDriverNumber}
+                onDriverPin={setPinnedDriverNumber}
+                expanded={tableExpanded}
+                onToggleExpand={() => setTableExpanded((v) => !v)}
+                placesShown={places.shown}
+              />
+            </div>
+          )}
 
-          <div
-            className="hidden lg:block lg:flex-none min-h-0 overflow-x-auto"
-            style={{
-              width: split.width ?? undefined,
-              transition: split.dragging ? undefined : "width 300ms ease",
-            }}
-          >
-            <TimingBoard
-              drivers={drivers}
-              sessionName={sessionInfo.sessionName}
-              qualifyingPart={sessionInfo.qualifyingPart}
-              hoveredDriverNumber={hoveredDriverNumber}
-              onDriverHover={setHoveredDriverNumber}
-              pinnedDriverNumber={pinnedDriverNumber}
-              onDriverPin={setPinnedDriverNumber}
-              density={split.density}
-              showPlaces={places.open}
-              placesShown={places.shown}
-            />
-          </div>
+          {isDesktop !== false && (
+            <div
+              className="hidden lg:block lg:flex-none min-h-0 overflow-x-auto"
+              style={{
+                width: split.width ?? undefined,
+                transition: split.dragging ? undefined : "width 300ms ease",
+              }}
+            >
+              <TimingBoard
+                drivers={drivers}
+                sessionName={sessionInfo.sessionName}
+                qualifyingPart={sessionInfo.qualifyingPart}
+                hoveredDriverNumber={hoveredDriverNumber}
+                onDriverHover={setHoveredDriverNumber}
+                pinnedDriverNumber={pinnedDriverNumber}
+                onDriverPin={setPinnedDriverNumber}
+                density={split.density}
+                showPlaces={places.open}
+                placesShown={places.shown}
+              />
+            </div>
+          )}
 
           <div
             role="separator"
