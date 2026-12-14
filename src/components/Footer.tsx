@@ -28,8 +28,8 @@ export default function Footer() {
 
   return (
     <footer className="w-full border-t border-zinc-800 bg-zinc-950 py-1.5 px-4 shrink-0">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-4 text-xs text-zinc-500">
-        <span className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+      <div className="flex items-center justify-between gap-4 text-xs text-zinc-500">
+        <span className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap overflow-hidden sm:flex-wrap">
           {t("footer.madeWith")} <span className="text-red-500">♥</span> by{" "}
           <a
             href="https://www.linkedin.com/in/ivangillig/"
@@ -43,16 +43,19 @@ export default function Footer() {
           </a>
           <span className="text-zinc-700">•</span>
           <SupportModal />
-          <span className="text-zinc-700">•</span>
-          <ContactModal />
-          <span className="text-zinc-700">•</span>
-          <Link href="/calendario" className="hover:text-zinc-300">
-            {t("drawer.calendar")}
-          </Link>
-          <span className="text-zinc-700">•</span>
-          <Link href="/standings" className="hover:text-zinc-300">
-            {t("drawer.standings")}
-          </Link>
+          {/* Mobile: contact, calendar and standings live in the drawer. */}
+          <span className="hidden sm:contents">
+            <span className="text-zinc-700">•</span>
+            <ContactModal />
+            <span className="text-zinc-700">•</span>
+            <Link href="/calendario" className="hover:text-zinc-300">
+              {t("drawer.calendar")}
+            </Link>
+            <span className="text-zinc-700">•</span>
+            <Link href="/standings" className="hover:text-zinc-300">
+              {t("drawer.standings")}
+            </Link>
+          </span>
           <span className="text-zinc-700">•</span>
           v2.0.0
         </span>
