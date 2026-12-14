@@ -902,24 +902,7 @@ export default function TrackMap({
     });
   }, [drivers, animatedPositions, targetPositions, points]);
 
-  if (loading) {
-    return (
-      <div className="h-full w-full flex items-center justify-center">
-        <div className="h-full w-full animate-pulse rounded-lg bg-zinc-800" />
-      </div>
-    );
-  }
-
-  if (!points || !bounds) {
-    return (
-      <div className="h-full w-full flex items-center justify-center text-muted-foreground">
-        <p>{t("map.notAvailable")}</p>
-      </div>
-    );
-  }
-
-  const [minX, minY, widthX, widthY] = bounds;
-
+  // Memoized: the car animation re-renders this component every frame, and the circuit doesn't move.
   const getMiniSectorPath = (sectorNum: number) => {
     if (!points) return "";
 
@@ -953,83 +936,54 @@ export default function TrackMap({
     return "";
   };
 
-  const widthScale = view.width / 300;
-  const slabDepth = (view.width * view.depthPct) / 100;
-  const trackPath = `M${points[0].x},${points[0].y} ${points
-    .map((point) => `L${point.x},${point.y}`)
-    .join(" ")} Z`;
+  const trackLayer = useMemo(() => {
+    if (!points) return null;
+    const widthScale = view.width / 300;
+    const slabDepth = (view.width * view.depthPct) / 100;
+    const trackPath = `M${points[0].x},${points[0].y} ${points
+      .map((point) => `L${point.x},${point.y}`)
+      .join(" ")} Z`;
 
-  const flankFor = ([r, g, b]: readonly [number, number, number]) => {
-    if (!view.iso || slabDepth <= 0) return [];
-    const steps = Math.min(32, Math.max(8, Math.round(slabDepth / 4)));
-    return Array.from({ length: steps }, (_, i) => {
-      const k = (i + 1) / steps;
-      const shade = (c: number) => Math.round(c * (0.62 - 0.5 * k));
-      return {
-        dy: slabDepth * k,
-        fill: `rgb(${shade(r)}, ${shade(g)}, ${shade(b)})`,
-        opacity: 1 - 0.6 * k * k,
-      };
-    }).reverse();
-  };
+    const flankFor = ([r, g, b]: readonly [number, number, number]) => {
+      if (!view.iso || slabDepth <= 0) return [];
+      const steps = Math.min(32, Math.max(8, Math.round(slabDepth / 4)));
+      return Array.from({ length: steps }, (_, i) => {
+        const k = (i + 1) / steps;
+        const shade = (c: number) => Math.round(c * (0.62 - 0.5 * k));
+        return {
+          dy: slabDepth * k,
+          fill: `rgb(${shade(r)}, ${shade(g)}, ${shade(b)})`,
+          opacity: 1 - 0.6 * k * k,
+        };
+      }).reverse();
+    };
 
-  const fullLapWash = (() => {
-    if (isRedFlag) return null;
-    if (trackStatus?.status === 4) return { rgb: [255, 165, 0] as const, alpha: 0.5 };
-    if (trackStatus?.status === 6) return { rgb: [255, 185, 0] as const, alpha: 0.45 };
-    if (
-      isYellowFlag &&
-      (yellowFlagSectors.size === 0 ||
-        (!miniSectorBoundaries && !marshalSectorBoundaries))
-    )
-      return { rgb: [255, 185, 0] as const, alpha: 0.5 };
-    return null;
-  })();
+    const fullLapWash = (() => {
+      if (isRedFlag) return null;
+      if (trackStatus?.status === 4) return { rgb: [255, 165, 0] as const, alpha: 0.5 };
+      if (trackStatus?.status === 6) return { rgb: [255, 185, 0] as const, alpha: 0.45 };
+      if (
+        isYellowFlag &&
+        (yellowFlagSectors.size === 0 ||
+          (!miniSectorBoundaries && !marshalSectorBoundaries))
+      )
+        return { rgb: [255, 185, 0] as const, alpha: 0.5 };
+      return null;
+    })();
 
-  const slabBase: readonly [number, number, number] = isRedFlag
-    ? [255, 68, 68]
-    : fullLapWash
-      ? (ISO_EDGE_RGB.map((c, i) =>
-          Math.round(fullLapWash.rgb[i] * fullLapWash.alpha + c * (1 - fullLapWash.alpha)),
-        ) as unknown as [number, number, number])
-      : ISO_EDGE_RGB;
+    const slabBase: readonly [number, number, number] = isRedFlag
+      ? [255, 68, 68]
+      : fullLapWash
+        ? (ISO_EDGE_RGB.map((c, i) =>
+            Math.round(fullLapWash.rgb[i] * fullLapWash.alpha + c * (1 - fullLapWash.alpha)),
+          ) as unknown as [number, number, number])
+        : ISO_EDGE_RGB;
 
-  const slabLayers = flankFor(slabBase);
-  const yellowFlank = flankFor(YELLOW_FLAG_RGB);
+    const slabLayers = flankFor(slabBase);
+    const yellowFlank = flankFor(YELLOW_FLAG_RGB);
 
-  return (
-    <div className="relative h-full w-full flex flex-col">
-      {mapNotices.length > 0 && (
-        <div
-          className="flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-amber-400/90 bg-amber-950/40 border-b border-amber-800/30 shrink-0"
-          title={isGeneratedOutline ? t("map.generatedOutlineHint") : undefined}
-        >
-          <span className="inline-block w-2 h-2 rounded-full bg-amber-400/70" />
-          {mapNotices.join(" · ")}
-        </div>
-      )}
-      <div
-        className="relative flex-1 min-h-0 flex items-center justify-center py-0 px-1"
-        style={backdropStyle(view)}
-      >
-      {weather && <WeatherOverlay weather={weather} />}
-      <MapViewSettings view={view} update={updateView} reset={resetView} />
-      <svg
-        viewBox={`${minX} ${minY} ${widthX} ${widthY}`}
-        className="w-full h-full"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <defs>
-          {carPositions.map(({ driver }) => (
-            <clipPath
-              key={`cp-avatar-${driver.driverNumber}`}
-              id={`clip-avatar-${driver.driverNumber}`}
-            >
-              <circle r={818} cx={0} cy={-1400} />
-            </clipPath>
-          ))}
-        </defs>
-
+    return (
+      <>
         {view.iso && view.shadow > 0 && (
           <>
             <defs>
@@ -1075,9 +1029,7 @@ export default function TrackMap({
           strokeWidth={0}
           fill={isRedFlag ? "rgba(255, 0, 0, 0.25)" : "transparent"}
           className={isRedFlag ? "red-flag-fill" : ""}
-          d={`M${points[0].x},${points[0].y} ${points
-            .map((point) => `L${point.x},${point.y}`)
-            .join(" ")} Z`}
+          d={trackPath}
         />
 
         <path
@@ -1096,9 +1048,7 @@ export default function TrackMap({
           strokeLinecap="round"
           fill="transparent"
           style={{ transition: "stroke 0.5s ease" }}
-          d={`M${points[0].x},${points[0].y} ${points
-            .map((point) => `L${point.x},${point.y}`)
-            .join(" ")} Z`}
+          d={trackPath}
         />
 
         <path
@@ -1110,9 +1060,7 @@ export default function TrackMap({
           strokeLinejoin="round"
           strokeLinecap="round"
           fill="transparent"
-          d={`M${points[0].x},${points[0].y} ${points
-            .map((point) => `L${point.x},${point.y}`)
-            .join(" ")} Z`}
+          d={trackPath}
         />
 
         {(() => {
@@ -1172,9 +1120,7 @@ export default function TrackMap({
             strokeLinecap="round"
             fill="transparent"
             opacity={0.5}
-            d={`M${points[0].x},${points[0].y} ${points
-              .map((point) => `L${point.x},${point.y}`)
-              .join(" ")} Z`}
+            d={trackPath}
           />
         )}
 
@@ -1186,9 +1132,7 @@ export default function TrackMap({
             strokeLinecap="round"
             fill="transparent"
             opacity={0.45}
-            d={`M${points[0].x},${points[0].y} ${points
-              .map((point) => `L${point.x},${point.y}`)
-              .join(" ")} Z`}
+            d={trackPath}
           />
         )}
 
@@ -1200,9 +1144,7 @@ export default function TrackMap({
             strokeLinecap="round"
             fill="transparent"
             opacity={0.5}
-            d={`M${points[0].x},${points[0].y} ${points
-              .map((point) => `L${point.x},${point.y}`)
-              .join(" ")} Z`}
+            d={trackPath}
           />
         )}
 
@@ -1244,6 +1186,65 @@ export default function TrackMap({
             </text>
           ),
         )}
+      </>
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- getMiniSectorPath only reads listed deps
+  }, [points, view, trackStatus?.status, isRedFlag, isYellowFlag, yellowFlagSectors, miniSectorBoundaries, marshalSectorBoundaries, corners]);
+
+  if (loading) {
+    return (
+      <div className="h-full w-full flex items-center justify-center">
+        <div className="h-full w-full animate-pulse rounded-lg bg-zinc-800" />
+      </div>
+    );
+  }
+
+  if (!points || !bounds) {
+    return (
+      <div className="h-full w-full flex items-center justify-center text-muted-foreground">
+        <p>{t("map.notAvailable")}</p>
+      </div>
+    );
+  }
+
+  const [minX, minY, widthX, widthY] = bounds;
+
+
+
+  return (
+    <div className="relative h-full w-full flex flex-col">
+      {mapNotices.length > 0 && (
+        <div
+          className="flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-amber-400/90 bg-amber-950/40 border-b border-amber-800/30 shrink-0"
+          title={isGeneratedOutline ? t("map.generatedOutlineHint") : undefined}
+        >
+          <span className="inline-block w-2 h-2 rounded-full bg-amber-400/70" />
+          {mapNotices.join(" · ")}
+        </div>
+      )}
+      <div
+        className="relative flex-1 min-h-0 flex items-center justify-center py-0 px-1"
+        style={backdropStyle(view)}
+      >
+      {weather && <WeatherOverlay weather={weather} />}
+      <MapViewSettings view={view} update={updateView} reset={resetView} />
+      <svg
+        viewBox={`${minX} ${minY} ${widthX} ${widthY}`}
+        className="w-full h-full"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          {carPositions.map(({ driver }) => (
+            <clipPath
+              key={`cp-avatar-${driver.driverNumber}`}
+              id={`clip-avatar-${driver.driverNumber}`}
+            >
+              <circle r={818} cx={0} cy={-1400} />
+            </clipPath>
+          ))}
+        </defs>
+
+        {trackLayer}
 
         {[...carPositions]
           .sort((a, b) =>
