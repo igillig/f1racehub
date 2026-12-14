@@ -142,10 +142,10 @@ function DriverRowMobile({
         "border-b border-zinc-800/60 last:border-0 transition-colors",
         inElimZone && "bg-red-950/20",
         eliminated && "opacity-40",
-        isPinned && "border-l-2",
+        (isPinned || isExpanded) && "border-l-2",
       )}
       data-pinned-row={isPinned && !docked ? "true" : undefined}
-      style={isPinned ? { borderLeftColor: teamColor } : undefined}
+      style={isPinned || isExpanded ? { borderLeftColor: teamColor } : undefined}
     >
       <button
         className="w-full flex items-center gap-0 px-2 py-2.5 text-left active:bg-zinc-800/30 transition-colors"
