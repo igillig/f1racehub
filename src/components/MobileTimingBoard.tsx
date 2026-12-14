@@ -155,14 +155,13 @@ function DriverRowMobile({
           {driver.position}
         </span>
 
-        <div className="w-12 flex-shrink-0 flex items-center gap-1.5 mx-1">
-          <span
-            className="w-[3px] h-5 rounded-full shrink-0"
-            style={{ backgroundColor: eliminated ? "#3f3f46" : teamColor }}
-          />
-          <span className="text-base font-bold text-zinc-50 tracking-wide">
+        <div className="w-12 flex-shrink-0 mx-1">
+          <div
+            className="rounded py-0.5 text-center text-[15px] font-bold leading-tight tracking-wide text-white"
+            style={{ backgroundColor: eliminated ? "#3f3f46" : teamColor, textShadow: "0 1px 2px rgba(0,0,0,.45)" }}
+          >
             {driver.code}
-          </span>
+          </div>
         </div>
 
         <div className="relative w-11 flex-shrink-0 mx-1">

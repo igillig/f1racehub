@@ -139,7 +139,7 @@ function WeatherLine({ weather }: { weather: WeatherData }) {
       <span className="text-zinc-500">·</span>
       <span>{t("weather.airShort")} {Math.round(weather.airTemp)}°</span>
       <span className="text-zinc-500">·</span>
-      <span>{Math.round(weather.humidity)}%</span>
+      <span>{t("weather.humidityShort")} {Math.round(weather.humidity)}%</span>
       {weather.rainfall && <span className="text-sky-400">{t("weather.rainShort")}</span>}
     </div>
   );
