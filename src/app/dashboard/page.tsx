@@ -309,7 +309,7 @@ export default function DashboardPage() {
     />
   );
 
-  const telemetry = (compact = false) => (
+  const telemetry = () => (
     <AnimatePresence>
       {activeDriver && activeTelemetry && (
         <motion.div
@@ -320,7 +320,7 @@ export default function DashboardPage() {
           transition={{ duration: 0.15 }}
           className="shrink-0 overflow-hidden"
         >
-          <CarTelemetry driver={activeDriver} data={activeTelemetry} compact={compact} />
+          <CarTelemetry driver={activeDriver} data={activeTelemetry} />
         </motion.div>
       )}
     </AnimatePresence>
@@ -389,7 +389,6 @@ export default function DashboardPage() {
                       {mapSmall ? <Maximize2 size={16} /> : <Minimize2 size={16} />}
                     </button>
                   </section>
-                  {telemetry(true)}
                   <div className="flex-1 min-h-0">
                     <MobileTimingBoard
                       drivers={drivers}
@@ -398,6 +397,7 @@ export default function DashboardPage() {
                       pinnedDriverNumber={pinnedDriverNumber}
                       onDriverPin={setPinnedDriverNumber}
                       onDriverHover={setHoveredDriverNumber}
+                      carData={carData}
                       placesShown={places.shown}
                     />
                   </div>

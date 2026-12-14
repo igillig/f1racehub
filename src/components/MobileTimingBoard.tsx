@@ -3,7 +3,8 @@
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { sameRowProps } from "@/lib/driverEquality";
 import { motion, AnimatePresence } from "framer-motion";
-import { Driver, SectorStatus } from "@/types/f1";
+import { CarData, Driver, SectorStatus } from "@/types/f1";
+import CarTelemetry from "@/components/CarTelemetry";
 import { TEAM_COLORS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -18,6 +19,7 @@ interface Props {
   qualifyingPart?: number;
   hoveredDriverNumber?: string | null;
   onDriverHover?: (n: string | null) => void;
+  carData?: Record<string, CarData>;
   pinnedDriverNumber?: string | null;
   onDriverPin?: (n: string | null) => void;
   placesShown?: boolean;
@@ -32,8 +34,8 @@ const SECTOR_COLORS: Record<SectorStatus, string> = {
 };
 
 const SECTOR_TEXT: Record<SectorStatus, string> = {
-  purple: "text-[oklch(.541_.281_293.009)]",
-  green:  "text-[oklch(.696_.17_162.48)]",
+  purple: "text-[#c084fc]",
+  green:  "text-[#4ade80]",
   yellow: "text-white",
   blue:   "text-[#2b7fff]",
   none:   "text-zinc-400",
@@ -64,11 +66,11 @@ function SectorGroup({
 }) {
   const labelClass = status !== "none" ? SECTOR_TEXT[status] : "text-zinc-600";
   return (
-    <div className="flex flex-col gap-0.5 min-w-0">
-      <span className={cn("text-[8px] font-bold uppercase", labelClass)}>{label}</span>
-      <div className="flex gap-[2px] flex-wrap">
-        {segments.map((s, i) => (
-          <div key={i} className={cn("w-[10px] h-[4px] rounded-[2px]", SECTOR_COLORS[s])} />
+    <div className="flex-1 flex flex-col gap-1 min-w-0">
+      <span className={cn("text-[9px] font-bold uppercase", labelClass)}>{label}</span>
+      <div className="flex gap-[2px]">
+        {(segments.length ? segments : (Array(6).fill("none") as SectorStatus[])).map((s, i) => (
+          <div key={i} className={cn("flex-1 min-w-0 h-[5px] rounded-[2px]", SECTOR_COLORS[s])} />
         ))}
       </div>
       <span className={cn("font-data text-[11px] tabular-nums", SECTOR_TEXT[status])}>
@@ -89,6 +91,7 @@ function DriverRowMobile({
   placesShown = false,
   onToggle,
   onPin,
+  telemetry,
 }: {
   driver: Driver;
   eliminationCutoff: number | null;
@@ -100,6 +103,7 @@ function DriverRowMobile({
   placesShown?: boolean;
   onToggle: (driverNumber: string) => void;
   onPin: (driverNumber: string) => void;
+  telemetry?: CarData;
 }) {
   const { t } = useLanguage();
   const teamColor = driver.teamColor || TEAM_COLORS[driver.team] || "#888";
@@ -131,7 +135,6 @@ function DriverRowMobile({
   const seg1 = allSegs.slice(0, s1c);
   const seg2 = allSegs.slice(s1c, s1c + s2c);
   const seg3 = allSegs.slice(s1c + s2c);
-  const hasSegments = allSegs.length > 0;
 
   return (
     <div
@@ -236,74 +239,36 @@ function DriverRowMobile({
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="px-3 pb-2.5 pt-1.5 flex flex-col gap-2 bg-zinc-900/50 border-t border-zinc-800/60">
-              <div className="flex items-start gap-2">
-                {hasSegments ? (
-                  <>
-                    <SectorGroup label="S1" segments={seg1} time={driver.sector1} status={driver.sector1Status} />
-                    <div className="w-px self-stretch bg-zinc-800 flex-shrink-0" />
-                    <SectorGroup label="S2" segments={seg2} time={driver.sector2} status={driver.sector2Status} />
-                    <div className="w-px self-stretch bg-zinc-800 flex-shrink-0" />
-                    <SectorGroup label="S3" segments={seg3} time={driver.sector3} status={driver.sector3Status} />
-                  </>
-                ) : (
-                  <>
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[9px] text-zinc-400 uppercase">S1</span>
-                      <span className={cn("font-data text-[10px] tabular-nums", SECTOR_TEXT[driver.sector1Status])}>
-                        {driver.sector1 || "--.---"}
-                      </span>
-                    </div>
-                    <div className="w-px self-stretch bg-zinc-800 flex-shrink-0" />
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[9px] text-zinc-400 uppercase">S2</span>
-                      <span className={cn("font-data text-[10px] tabular-nums", SECTOR_TEXT[driver.sector2Status])}>
-                        {driver.sector2 || "--.---"}
-                      </span>
-                    </div>
-                    <div className="w-px self-stretch bg-zinc-800 flex-shrink-0" />
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[9px] text-zinc-400 uppercase">S3</span>
-                      <span className={cn("font-data text-[10px] tabular-nums", SECTOR_TEXT[driver.sector3Status])}>
-                        {driver.sector3 || "--.---"}
-                      </span>
-                    </div>
-                  </>
-                )}
+            <div className="bg-zinc-900/50 border-t border-zinc-800/60">
+              <div className="px-3 pt-2 pb-2 flex items-start gap-2">
+                <SectorGroup label="S1" segments={seg1} time={driver.sector1} status={driver.sector1Status} />
+                <div className="w-px self-stretch bg-zinc-800 flex-shrink-0" />
+                <SectorGroup label="S2" segments={seg2} time={driver.sector2} status={driver.sector2Status} />
+                <div className="w-px self-stretch bg-zinc-800 flex-shrink-0" />
+                <SectorGroup label="S3" segments={seg3} time={driver.sector3} status={driver.sector3Status} />
 
-                <div className="ml-auto flex flex-col items-end gap-1">
-                  <div className="flex items-start gap-3">
-                    <div className="flex flex-col items-end min-[390px]:hidden">
-                      <span className="text-[9px] text-zinc-400 uppercase">{t("timing.bestLap")}</span>
-                      <span className={cn("font-data text-xs tabular-nums", bestLapColor)}>
-                        {driver.bestLap || "–:–-.–––"}
-                      </span>
-                    </div>
-                    <div className="flex flex-col items-end">
-                      <span className="text-[9px] text-zinc-400 uppercase">{t("driver.lastLap")}</span>
-                      <span className={cn("font-data text-xs tabular-nums", lastLapColor)}>
-                        {driver.lastLap || "–:–-.–––"}
-                      </span>
-                    </div>
+                <div className="flex flex-col items-end gap-1 shrink-0 pl-1">
+                  <div className="flex flex-col items-end min-[390px]:hidden">
+                    <span className="text-[9px] text-zinc-400 uppercase">{t("timing.bestLap")}</span>
+                    <span className={cn("font-data text-xs tabular-nums", bestLapColor)}>
+                      {driver.bestLap || "–:–-.–––"}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[9px] text-zinc-600 font-data">PIT×{driver.pitCount}</span>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onPin(driver.driverNumber); }}
-                      className={cn(
-                        "p-1 rounded transition-colors",
-                        isPinned
-                          ? "text-white"
-                          : "text-zinc-600 hover:text-zinc-300"
-                      )}
-                      style={isPinned ? { color: teamColor } : undefined}
-                      title={isPinned ? "Desvincular del mapa" : "Vincular al mapa"}
-                    >
-                      <Pin size={12} className={isPinned ? "fill-current" : ""} />
-                    </button>
-                  </div>
+                  <span className="text-[10px] text-zinc-400 font-data">PIT×{driver.pitCount}</span>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); onPin(driver.driverNumber); }}
+                    className={cn(
+                      "p-1 rounded transition-colors",
+                      isPinned ? "text-white" : "text-zinc-500 hover:text-zinc-300",
+                    )}
+                    style={isPinned ? { color: teamColor } : undefined}
+                    title={isPinned ? "Desvincular del mapa" : "Vincular al mapa"}
+                  >
+                    <Pin size={12} className={isPinned ? "fill-current" : ""} />
+                  </button>
                 </div>
               </div>
+              {telemetry && <CarTelemetry driver={driver} data={telemetry} compact />}
             </div>
           </motion.div>
         )}
@@ -321,6 +286,7 @@ export default function MobileTimingBoard({
   pinnedDriverNumber,
   onDriverPin,
   onDriverHover,
+  carData,
   placesShown = false,
 }: Props) {
   const { t } = useLanguage();
@@ -494,6 +460,7 @@ export default function MobileTimingBoard({
               placesShown={placesShown}
               onToggle={toggleExpand}
               onPin={togglePin}
+              telemetry={expandedDriver === d.driverNumber ? carData?.[d.driverNumber] : undefined}
             />
           ))
         )}
