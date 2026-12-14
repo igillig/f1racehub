@@ -1228,9 +1228,19 @@ export default function TrackMap({
       >
       {weather && <WeatherOverlay weather={weather} />}
       <MapViewSettings view={view} update={updateView} reset={resetView} />
+      <div className="relative w-full h-full">
       <svg
         viewBox={`${minX} ${minY} ${widthX} ${widthY}`}
-        className="w-full h-full"
+        className="absolute inset-0 w-full h-full"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        {trackLayer}
+      </svg>
+      {/* Own compositor layer: a moving car would otherwise repaint the blurred, layered circuit under it. */}
+      <svg
+        viewBox={`${minX} ${minY} ${widthX} ${widthY}`}
+        className="absolute inset-0 w-full h-full"
+        style={{ willChange: "transform" }}
         xmlns="http://www.w3.org/2000/svg"
       >
         <defs>
@@ -1243,8 +1253,6 @@ export default function TrackMap({
             </clipPath>
           ))}
         </defs>
-
-        {trackLayer}
 
         {[...carPositions]
           .sort((a, b) =>
@@ -1344,6 +1352,7 @@ export default function TrackMap({
             );
           })}
       </svg>
+      </div>
       </div>
     </div>
   );
