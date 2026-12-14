@@ -9,6 +9,11 @@ services:
       dockerfile: Dockerfile
     container_name: f1-prod-api
     restart: unless-stopped
+    # Default is 1024 open files: one per viewer here (two in Next while the SSE goes through it).
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "${PROXY_PORT:-4000}:4000"
     environment:
@@ -65,6 +70,11 @@ services:
         - INTERNAL_PROXY_URL=http://f1-prod-api:4000
     container_name: f1-prod-ui
     restart: unless-stopped
+    # Default is 1024 open files: one per viewer here (two in Next while the SSE goes through it).
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "${DASHBOARD_PORT:-3000}:3000"
     environment:
