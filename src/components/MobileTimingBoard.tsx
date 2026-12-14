@@ -43,7 +43,7 @@ const SECTOR_TEXT: Record<SectorStatus, string> = {
 
 const HEADER_BLOCK_H = 26;
 
-const BEST_LAP_COL = "hidden min-[390px]:block w-[60px] flex-shrink-0 text-right pr-2";
+const BEST_LAP_COL = "hidden min-[390px]:block w-[66px] flex-shrink-0 text-right pr-2";
 
 const TIRE_IMAGES: Record<string, string> = {
   soft:         "/images/tires/soft.svg",
@@ -151,13 +151,13 @@ function DriverRowMobile({
         className="w-full flex items-center gap-0 px-2 py-2.5 text-left active:bg-zinc-800/30 transition-colors"
         onClick={() => onToggle(driver.driverNumber)}
       >
-        <span className="w-5 text-center text-sm font-data font-semibold text-zinc-300 tabular-nums flex-shrink-0">
+        <span className="w-5 text-center text-[13px] font-data font-semibold text-zinc-300 tabular-nums flex-shrink-0">
           {driver.position}
         </span>
 
         <div className="w-12 flex-shrink-0 mx-1">
           <div
-            className="rounded py-0.5 text-center text-[15px] font-bold leading-tight tracking-wide text-white"
+            className="rounded py-0.5 text-center text-sm font-bold leading-tight tracking-wide text-white"
             style={{ backgroundColor: eliminated ? "#3f3f46" : teamColor, textShadow: "0 1px 2px rgba(0,0,0,.45)" }}
           >
             {driver.code}
@@ -172,7 +172,7 @@ function DriverRowMobile({
             )}
           >
             <img src={tireSrc} alt={tireKey} className="w-5 h-5 flex-shrink-0" />
-            <span className="text-[11px] text-zinc-300 font-data tabular-nums">{driver.tire.age}</span>
+            <span className="text-xs text-zinc-300 font-data tabular-nums">{driver.tire.age}</span>
           </div>
           {hasPlaces(driver) && (
             <div
@@ -212,11 +212,11 @@ function DriverRowMobile({
           </span>
         </span>
 
-        <span className="flex-1 text-sm text-zinc-100 font-data tabular-nums text-right pr-2 truncate">
+        <span className="flex-1 text-[13px] text-zinc-100 font-data tabular-nums text-right pr-2 truncate">
           {gapText}
         </span>
 
-        <span className={cn(BEST_LAP_COL, "text-[11px] font-data tabular-nums", bestLapColor)}>
+        <span className={cn(BEST_LAP_COL, "text-[13px] font-data tabular-nums", bestLapColor)}>
           {driver.bestLap || "–:–-.–––"}
         </span>
 

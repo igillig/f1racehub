@@ -114,7 +114,7 @@ function RoundCard({
 
       <span className="min-w-0 flex-1">
         <span
-          className="block truncate text-sm uppercase leading-tight text-white sm:text-base"
+          className="block text-sm uppercase leading-tight text-white sm:truncate sm:text-base"
           style={{ ...f1Font, fontWeight: 700 }}
         >
           {meeting.name}
@@ -125,9 +125,16 @@ function RoundCard({
         >
           {meeting.circuitShortName} · {meeting.location}
         </span>
+        <span
+          className="mt-1 flex items-center gap-2 text-[11px] uppercase tracking-wide text-zinc-300 sm:hidden"
+          style={f1Font}
+        >
+          {dates}
+          {isNext && <span className="text-[9px] tracking-[0.2em] text-primary">Próxima</span>}
+        </span>
       </span>
 
-      <span className="flex-none text-right">
+      <span className="hidden flex-none text-right sm:block">
         <span
           className="block text-[11px] uppercase tracking-wide text-zinc-300 sm:text-xs"
           style={f1Font}
@@ -181,7 +188,7 @@ export default async function CalendarioPage() {
             <div className="h-px w-8 bg-primary opacity-70" />
           </div>
           <h1
-            className="text-[clamp(1.75rem,8vw,3.25rem)] uppercase leading-none text-white"
+            className="text-[clamp(1.4rem,6.5vw,3.25rem)] uppercase leading-none text-white"
             style={f1Wide}
           >
             Calendario F1 {year}

@@ -65,16 +65,16 @@ export default function MobileHeader({
               <img
                 src={`https://flagcdn.com/w40/${getCountryCode(session.country)}.png`}
                 alt=""
-                className="h-3.5 w-auto rounded-[2px] shrink-0"
+                className="h-4 w-auto rounded-[2px] shrink-0"
                 onError={(e) => {
                   e.currentTarget.style.display = "none";
                 }}
               />
             )}
-            <span className="text-[15px] font-bold text-zinc-50 truncate">
+            <span className="text-lg leading-tight font-bold text-zinc-50 truncate">
               {place}
               {hasSession && session.type && (
-                <span className="font-semibold text-zinc-300">
+                <span className="text-[15px] font-semibold text-zinc-300">
                   {" · "}
                   {sessionLabel(session, t)}
                   {session.qualifyingPart ? ` Q${session.qualifyingPart}` : ""}

@@ -78,7 +78,7 @@ function Avatar({ driver }: { driver: DriverStanding }) {
   const ring = hex(driver.teamColour);
   return (
     <div
-      className="relative h-11 w-11 sm:h-12 sm:w-12 shrink-0 rounded-full overflow-hidden bg-zinc-800 flex items-center justify-center"
+      className="relative h-9 w-9 sm:h-12 sm:w-12 shrink-0 rounded-full overflow-hidden bg-zinc-800 flex items-center justify-center"
       style={{ boxShadow: `0 0 0 2px ${ring}` }}
     >
       {driver.headshotUrl && !failed ? (
@@ -133,9 +133,9 @@ function TeamLogo({ teamName, colour }: { teamName: string; colour: string }) {
 
 function PositionBadge({ position }: { position: number }) {
   return (
-    <div className="w-7 sm:w-9 flex-none flex flex-col items-center">
+    <div className="w-6 sm:w-9 flex-none flex flex-col items-center">
       <span
-        className="text-lg sm:text-2xl tabular-nums leading-none text-white"
+        className="text-base sm:text-2xl tabular-nums leading-none text-white"
         style={f1Wide}
       >
         {position}
@@ -167,7 +167,7 @@ function DriverRow({
       initial={animateEnter ? { opacity: 0, y: 14 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.04 * index, duration: 0.4, ease: "easeOut" }}
-      className="relative flex items-center gap-3 sm:gap-4 rounded-lg border border-zinc-800/80 bg-zinc-900/40 px-2.5 sm:px-4 py-2.5 overflow-hidden"
+      className="relative flex items-center gap-2 sm:gap-4 rounded-lg border border-zinc-800/80 bg-zinc-900/40 px-2.5 sm:px-4 py-2.5 overflow-hidden"
       style={
         isLeader
           ? { boxShadow: `inset 0 0 30px -18px ${colour}` }
@@ -181,7 +181,7 @@ function DriverRow({
 
       <PositionBadge position={d.position} />
 
-      <div className="flex flex-col items-center gap-1 flex-none">
+      <div className={`${d.positionStart === d.position ? "hidden sm:flex" : "flex"} flex-col items-center gap-1 flex-none`}>
         <Delta start={d.positionStart} current={d.position} />
       </div>
 
@@ -198,7 +198,7 @@ function DriverRow({
             />
           )}
           <span
-            className="truncate text-sm sm:text-base text-white uppercase leading-tight"
+            className="truncate text-[13px] sm:text-base text-white uppercase leading-tight"
             style={{ ...f1Font, fontWeight: 700 }}
           >
             <span className="text-zinc-400 font-normal normal-case mr-1 hidden sm:inline">
@@ -230,7 +230,7 @@ function DriverRow({
 
       <div className="flex flex-col items-end flex-none pl-1">
         <span
-          className="text-lg sm:text-2xl text-white tabular-nums leading-none"
+          className="text-sm sm:text-2xl text-white tabular-nums leading-none"
           style={f1Wide}
         >
           {d.points}
@@ -270,7 +270,7 @@ function TeamRow({
       initial={animateEnter ? { opacity: 0, y: 14 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.05 * index, duration: 0.4, ease: "easeOut" }}
-      className="relative flex items-center gap-3 sm:gap-4 rounded-lg border border-zinc-800/80 bg-zinc-900/40 px-2.5 sm:px-4 py-3 overflow-hidden"
+      className="relative flex items-center gap-2 sm:gap-4 rounded-lg border border-zinc-800/80 bg-zinc-900/40 px-2.5 sm:px-4 py-3 overflow-hidden"
       style={
         isLeader ? { boxShadow: `inset 0 0 30px -18px ${colour}` } : undefined
       }
@@ -282,7 +282,7 @@ function TeamRow({
 
       <PositionBadge position={t.position} />
 
-      <div className="flex flex-col items-center gap-1 flex-none">
+      <div className={`${t.positionStart === t.position ? "hidden sm:flex" : "flex"} flex-col items-center gap-1 flex-none`}>
         <Delta start={t.positionStart} current={t.position} />
       </div>
 
@@ -291,7 +291,7 @@ function TeamRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span
-            className="truncate text-sm sm:text-base text-white uppercase leading-tight"
+            className="truncate text-[13px] sm:text-base text-white uppercase leading-tight"
             style={{ ...f1Font, fontWeight: 700 }}
           >
             {t.teamName}
@@ -310,7 +310,7 @@ function TeamRow({
 
       <div className="flex flex-col items-end flex-none pl-1">
         <span
-          className="text-lg sm:text-2xl text-white tabular-nums leading-none"
+          className="text-sm sm:text-2xl text-white tabular-nums leading-none"
           style={f1Wide}
         >
           {t.points}
