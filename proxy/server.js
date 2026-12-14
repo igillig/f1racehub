@@ -1,5 +1,6 @@
 import "dotenv/config";
 import http from "http";
+import zlib from "zlib";
 import {
   startReplay,
   stopReplay,
@@ -120,6 +121,51 @@ function sseFrame(event, data, ts = Date.now()) {
   return `id: ${ts}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
+const SSE_GZIP = process.env.SSE_GZIP !== "false";
+
+// Gzip with a sync flush per frame: ~7x smaller, and the home uplink is the ceiling on viewers.
+// The sink quacks like the response, so the fan-out and the backpressure don't care which one it is.
+function openSseSink(req, res) {
+  const gzip = SSE_GZIP && /\bgzip\b/.test(req.headers["accept-encoding"] || "");
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+    ...(gzip ? { "Content-Encoding": "gzip", Vary: "Accept-Encoding" } : {}),
+  });
+  // Disable Nagle: small frames go out as they are produced.
+  res.socket?.setNoDelay(true);
+  if (!gzip) return res;
+
+  const z = zlib.createGzip({ level: 6 });
+  z.on("error", () => res.destroy());
+  z.pipe(res);
+  res.on("close", () => z.destroy());
+  return {
+    _needsFull: false,
+    write(chunk) {
+      if (z.destroyed) return false;
+      z.write(chunk);
+      z.flush(zlib.constants.Z_SYNC_FLUSH);
+      return true;
+    },
+    get writableLength() {
+      return res.writableLength + z.writableLength + z.readableLength;
+    },
+    get destroyed() {
+      return res.destroyed || z.destroyed;
+    },
+    get writableEnded() {
+      return res.writableEnded;
+    },
+    destroy() {
+      z.destroy();
+      res.destroy();
+    },
+  };
+}
+
 function writeFrame(client, frame) {
   if (client.writableEnded || client.destroyed) return false;
   const pending = client.writableLength;
@@ -169,6 +215,9 @@ function flushUpdate() {
     lastSent[key] = serialised;
     lean[key] = value;
   }
+
+  // `location` is the last fix of each queue in `location_fixes`; the snapshot still carries it.
+  if (lean.location_fixes) delete lean.location;
 
   if (Object.keys(lean).length === 0) {
     drainLocationFixes();
@@ -669,45 +718,37 @@ const handleRequest = async (req, res) => {
       ? Math.min(Math.max(requested, 0), MAX_DELAY_MS)
       : 0;
 
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-
-    // Disable Nagle: small frames go out as they are produced.
-    res.socket?.setNoDelay(true);
+    const sink = openSseSink(req, res);
 
     // No await between the backlog and the registration, so the flush timer can't drop a frame in between.
     const backlog =
       delayMs > 0 ? streamBuffer.backlogFor(delayMs) : null;
     if (backlog) {
-      res.write(backlog.snapshot);
-      for (const frame of backlog.frames) res.write(frame);
+      sink.write(backlog.snapshot);
+      for (const frame of backlog.frames) sink.write(frame);
       console.log(
         `[proxy-sse] Delayed start (${clientId}): -${Math.round(delayMs / 1000)}s ` +
           `→ snapshot ${(backlog.coverageMs / 1000).toFixed(1)}s old + ${backlog.frames.length} frames`,
       );
     } else {
-      res.write(sseFrame("initial", currentState));
+      sink.write(sseFrame("initial", currentState));
     }
-    res._needsFull = false;
+    sink._needsFull = false;
 
     let connections = sseClients.get(clientId);
     if (!connections) {
       connections = new Set();
       sseClients.set(clientId, connections);
     }
-    connections.add(res);
-    res.write(statusFrame(JSON.stringify(proxyStatus())));
+    connections.add(sink);
+    sink.write(statusFrame(JSON.stringify(proxyStatus())));
     console.log(
       `[proxy-sse] Client connected (${clientId}, ${connections.size} conn). Unique viewers: ${sseClients.size}`,
     );
 
     const keepAlive = setInterval(() => {
       try {
-        res.write(": keepalive\n\n");
+        sink.write(": keepalive\n\n");
       } catch (_) {
         clearInterval(keepAlive);
       }
@@ -715,7 +756,7 @@ const handleRequest = async (req, res) => {
 
     req.on("close", () => {
       clearInterval(keepAlive);
-      connections.delete(res);
+      connections.delete(sink);
       if (connections.size === 0 && sseClients.get(clientId) === connections) {
         sseClients.delete(clientId);
       }

@@ -245,6 +245,15 @@ export function useF1DataSSE({
           }
         });
       }
+      // Deltas carry no `location`: the newest fix is the last one of each queue.
+      if (data.location_fixes && typeof data.location_fixes === "object") {
+        Object.entries(data.location_fixes).forEach(([num, fixes]) => {
+          const last = Array.isArray(fixes) ? fixes[fixes.length - 1] : undefined;
+          if (last?.x !== undefined && last?.y !== undefined) {
+            carDataRef.current[num] = { x: last.x, y: last.y, t: last.t };
+          }
+        });
+      }
 
       const sessionData = data.session;
       const lapCount = data.lap_count;

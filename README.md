@@ -123,6 +123,7 @@ El compose usa una red externa `apps` (`docker network create apps` la primera v
 | `DB_PATH` | Ruta del SQLite (default `proxy/data/f1-sessions.db`). |
 | `RECORDING_RETENTION_DAYS` | Días de sesiones guardadas (default 395). |
 | `ARCHIVE_SYNC` | `false` desactiva la descarga automática del archivo oficial (~2 GB por temporada). |
+| `SSE_GZIP` | `false` manda el stream sin comprimir (por defecto va con gzip, ~7× menos subida por espectador). |
 
 El detalle de cada una está en los `.env.example`.
 

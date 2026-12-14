@@ -28,6 +28,7 @@ services:
       - DB_PATH=/app/data/f1-sessions.db
       # Replaces each finished session with F1's archived copy and backfills the retention window.
       - ARCHIVE_SYNC=${ARCHIVE_SYNC:-true}
+      - SSE_GZIP=${SSE_GZIP:-true}
       - RECORDING_RETENTION_DAYS=${RECORDING_RETENTION_DAYS:-395}
     # Public resolvers, not the host's: a host resolver the containers can't
     # reach makes every lookup fail with EAI_AGAIN.
