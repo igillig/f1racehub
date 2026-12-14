@@ -181,6 +181,29 @@ export async function fetchChampionship(): Promise<ChampionshipSnapshot | null> 
       }
     }
 
+    // A driver who sat out the last GP isn't in its entry list: take their latest entry of the season.
+    const missing = driverRows
+      .map((r) => r.driver_number!)
+      .filter((n) => n != null && !infoByNumber.has(n));
+    if (missing.length > 0) {
+      try {
+        const year = meeting.year ?? new Date(meeting.date_start ?? Date.now()).getFullYear();
+        const season = await fetchJSON<RawMeeting[]>(`meetings?year=${year}`);
+        const firstKey = Math.min(...season.map((m) => m.meeting_key));
+        if (Number.isFinite(firstKey)) {
+          for (const n of missing) {
+            const rows = await fetchJSON<RawDriver[]>(
+              `drivers?driver_number=${n}&meeting_key>=${firstKey}`,
+            );
+            const last = rows[rows.length - 1];
+            if (last) infoByNumber.set(n, last);
+          }
+        }
+      } catch {
+        // Missing names fall back to "#<number>".
+      }
+    }
+
     const colourByTeam = new Map<string, string>();
     for (const d of rawInfo) {
       if (d.team_name && d.team_colour && !colourByTeam.has(d.team_name)) {

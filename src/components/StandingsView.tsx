@@ -133,7 +133,7 @@ function TeamLogo({ teamName, colour }: { teamName: string; colour: string }) {
 
 function PositionBadge({ position }: { position: number }) {
   return (
-    <div className="w-6 sm:w-9 flex-none flex flex-col items-center">
+    <div className="w-10 sm:w-9 flex-none flex flex-col items-center">
       <span
         className="text-base sm:text-2xl tabular-nums leading-none text-white"
         style={f1Wide}
