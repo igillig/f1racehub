@@ -1,6 +1,7 @@
 "use client";
 
 import { Driver, CarData } from "@/types/f1";
+import { useLanguage } from "@/contexts/LanguageContext";
 
 interface Props {
   driver: Driver;
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export default function CarTelemetry({ driver, data, compact = false }: Props) {
+  const { t } = useLanguage();
   const teamColor = driver.teamColor || "#666666";
   const drsActive = data.drs >= 10;
   const rpmPercent = Math.min((data.rpm / 14000) * 100, 100);
@@ -46,7 +48,7 @@ export default function CarTelemetry({ driver, data, compact = false }: Props) {
           {data.n_gear === 0 ? "N" : data.n_gear}
         </span>
         <span className="text-[9px] text-zinc-600 uppercase tracking-wide mt-0.5">
-          gear
+          {t("telemetry.gear")}
         </span>
       </div>
 
@@ -66,7 +68,7 @@ export default function CarTelemetry({ driver, data, compact = false }: Props) {
       <div className="flex-1 flex flex-col justify-center gap-2 min-w-0">
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-semibold text-green-500 w-3 shrink-0">
-            T
+            {t("telemetry.throttle")}
           </span>
           <div className="flex-1 h-2.5 bg-zinc-800 rounded-sm overflow-hidden">
             <div
@@ -83,7 +85,7 @@ export default function CarTelemetry({ driver, data, compact = false }: Props) {
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-semibold text-red-500 w-3 shrink-0">
-            B
+            {t("telemetry.brake")}
           </span>
           <div className="flex-1 h-2.5 bg-zinc-800 rounded-sm overflow-hidden">
             <div
@@ -144,7 +146,7 @@ export default function CarTelemetry({ driver, data, compact = false }: Props) {
         <span
           className={`text-[9px] mt-1 ${drsActive ? "text-green-500" : "text-zinc-600"}`}
         >
-          {drsActive ? "OPEN" : "—"}
+          {drsActive ? t("telemetry.drsOpen") : "—"}
         </span>
       </div>
       </>

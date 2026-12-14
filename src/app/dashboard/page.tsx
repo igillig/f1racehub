@@ -376,11 +376,21 @@ export default function DashboardPage() {
                     style={{ height: mapSmall ? "20svh" : "32svh" }}
                   >
                     {trackMap(1.5, 260)}
-                    {latestRaceControlMessage && (
-                      <div className="absolute inset-x-2 top-2 z-20">
-                        <FiaBanner message={latestRaceControlMessage} onComplete={hideBanner} />
-                      </div>
-                    )}
+                    <div className="absolute inset-x-0 top-0 z-20 overflow-hidden">
+                      <AnimatePresence mode="wait">
+                        {latestRaceControlMessage && (
+                          <motion.div
+                            key={latestRaceControlMessage.message}
+                            initial={{ y: "-100%" }}
+                            animate={{ y: 0 }}
+                            exit={{ y: "-100%" }}
+                            transition={{ type: "spring", stiffness: 380, damping: 36 }}
+                          >
+                            <FiaBanner message={latestRaceControlMessage} onComplete={hideBanner} edge />
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
                     <button
                       onClick={() => setMapSmall((v) => !v)}
                       aria-label={t(mapSmall ? "map.grow" : "map.shrink")}

@@ -369,7 +369,7 @@ function DriverRow({
     >
       <div
         className="flex items-center justify-end h-[38px] cursor-pointer"
-        title={isPinned ? "Click to unpin" : driver.name}
+        title={isPinned ? t("map.unpin") : driver.name}
         onClick={(e) => {
           e.stopPropagation();
           onPin?.(isPinned ? null : driver.driverNumber);
@@ -382,7 +382,7 @@ function DriverRow({
 
       <div
         className="relative flex items-center h-[38px] gap-2 overflow-hidden cursor-pointer rounded-md px-1"
-        title={isPinned ? "Click to unpin" : driver.name}
+        title={isPinned ? t("map.unpin") : driver.name}
         onClick={(e) => {
           e.stopPropagation();
           onPin?.(isPinned ? null : driver.driverNumber);

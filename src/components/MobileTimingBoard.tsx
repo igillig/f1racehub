@@ -258,13 +258,14 @@ function DriverRowMobile({
                   <button
                     onClick={(e) => { e.stopPropagation(); onPin(driver.driverNumber); }}
                     className={cn(
-                      "p-1 rounded transition-colors",
-                      isPinned ? "text-white" : "text-zinc-500 hover:text-zinc-300",
+                      "-mr-2 w-10 h-10 flex items-center justify-center rounded-md transition-colors active:bg-zinc-800",
+                      isPinned ? "text-white" : "text-zinc-400",
                     )}
                     style={isPinned ? { color: teamColor } : undefined}
-                    title={isPinned ? "Desvincular del mapa" : "Vincular al mapa"}
+                    title={isPinned ? t("map.unpin") : t("map.pin")}
+                    aria-label={isPinned ? t("map.unpin") : t("map.pin")}
                   >
-                    <Pin size={12} className={isPinned ? "fill-current" : ""} />
+                    <Pin size={18} className={isPinned ? "fill-current" : ""} />
                   </button>
                 </div>
               </div>

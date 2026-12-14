@@ -54,7 +54,7 @@ export default function MobileHeader({
         <button
           onClick={onMenuOpen}
           className="w-11 h-11 flex items-center justify-center rounded-md text-zinc-300 active:bg-zinc-800 shrink-0"
-          aria-label="Abrir menú"
+          aria-label={t("menu.open")}
         >
           <Menu size={22} />
         </button>

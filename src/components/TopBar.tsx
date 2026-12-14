@@ -50,19 +50,24 @@ export function sessionLabel(session: SessionInfo, t: Translate): string {
 export function FiaBanner({
   message,
   onComplete,
-  className = "",
+  edge = false,
 }: {
   message: { category?: string; message: string };
   onComplete?: () => void;
-  className?: string;
+  // Mobile: flush with the top of the map, full width, square corners.
+  edge?: boolean;
 }) {
   const { t, language } = useLanguage();
   const text = `${raceControlCategory(message.category, t)}: ${translateRaceControl(message.message, language)}`;
   return (
     <div
-      className={`text-black rounded flex items-stretch max-w-3xl w-full shadow-lg overflow-hidden transform-gpu animate-in fade-in slide-in-from-top-2 duration-500 ${className}`}
+      className={
+        edge
+          ? "text-black flex items-stretch w-full shadow-lg overflow-hidden"
+          : "text-black rounded flex items-stretch max-w-3xl w-full shadow-lg overflow-hidden transform-gpu animate-in fade-in slide-in-from-top-2 duration-500"
+      }
     >
-      <div className="flex-shrink-0 bg-[#003063] px-3 lg:px-4 flex items-center justify-center rounded-l">
+      <div className={`flex-shrink-0 bg-[#003063] px-3 lg:px-4 flex items-center justify-center ${edge ? "" : "rounded-l"}`}>
         <img
           src="/images/fia-footer-logo.png"
           alt="FIA"
@@ -70,7 +75,7 @@ export function FiaBanner({
         />
       </div>
       <div
-        className="flex items-center flex-1 min-w-0 px-3 py-2 lg:px-5 lg:py-3 bg-zinc-100 rounded-r"
+        className={`flex items-center flex-1 min-w-0 px-3 py-2 lg:px-5 lg:py-3 bg-zinc-100 ${edge ? "" : "rounded-r"}`}
         style={{ fontFamily: "'Formula1 Display', sans-serif" }}
       >
         <ScrollingText
