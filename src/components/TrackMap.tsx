@@ -1259,7 +1259,7 @@ export default function TrackMap({
             const isHovered = driver.driverNumber === hoveredDriverNumber;
             const localFailed = failedPhotos.has(driver.code);
             const photoHref = !localFailed
-              ? `/drivers/${driver.code}.png`
+              ? `/drivers/${driver.code}.webp`
               : driver.headshotUrl && !failedPhotos.has(driver.headshotUrl)
                 ? driver.headshotUrl
                 : null;
