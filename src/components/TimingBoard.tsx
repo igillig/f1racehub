@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useEffect, useState, CSSProperties } from "react";
+import { forwardRef, memo, useRef, useEffect, useState, CSSProperties, type ComponentProps } from "react";
+import { sameRowProps } from "@/lib/driverEquality";
 import { Driver } from "@/types/f1";
 import { Card } from "@/components/ui/card";
 import DriverRow from "./DriverRow";
@@ -32,6 +33,25 @@ interface TimingBoardProps {
 type PinnedPos = "visible" | "above" | "below";
 
 const HEADER_HEIGHT = 36;
+
+// Memoized with the row: a `layout` element measures itself on every render, and the board renders 10 times a second.
+const AnimatedDriverRow = memo(forwardRef<HTMLDivElement, ComponentProps<typeof DriverRow>>(function AnimatedDriverRow(props, ref) {
+  return (
+    <motion.div
+      ref={ref}
+      layout
+      initial={{ opacity: 0, y: -20 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 20 }}
+      transition={{
+        layout: { type: "spring", stiffness: 50, damping: 15 },
+        opacity: { duration: 0.3 },
+      }}
+    >
+      <DriverRow {...props} />
+    </motion.div>
+  );
+}), sameRowProps);
 
 export default function TimingBoard({
   drivers,
@@ -230,30 +250,19 @@ export default function TimingBoard({
                 {drivers.map((driver) => {
                   const isPinned = pinnedDriverNumber === driver.driverNumber;
                   return (
-                    <motion.div
+                    <AnimatedDriverRow
                       key={driver.driverNumber}
-                      layout
-                      initial={{ opacity: 0, y: -20 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: 20 }}
-                      transition={{
-                        layout: { type: "spring", stiffness: 50, damping: 15 },
-                        opacity: { duration: 0.3 },
-                      }}
-                    >
-                      <DriverRow
-                        driver={driver}
-                        eliminationCutoff={eliminationCutoff}
-                        isHovered={hoveredDriverNumber === driver.driverNumber}
-                        onHover={onDriverHover}
-                        isPinned={isPinned}
-                        onPin={onDriverPin}
-                        gapPrimary={gapPrimary}
-                        density={density}
-                        showPlaces={showPlaces}
-                        placesShown={placesShown}
-                      />
-                    </motion.div>
+                      driver={driver}
+                      eliminationCutoff={eliminationCutoff}
+                      isHovered={hoveredDriverNumber === driver.driverNumber}
+                      onHover={onDriverHover}
+                      isPinned={isPinned}
+                      onPin={onDriverPin}
+                      gapPrimary={gapPrimary}
+                      density={density}
+                      showPlaces={showPlaces}
+                      placesShown={placesShown}
+                    />
                   );
                 })}
               </AnimatePresence>

@@ -1,6 +1,8 @@
 "use client";
 
+import { memo } from "react";
 import { Driver, PitStop, SectorStatus } from "@/types/f1";
+import { sameRowProps } from "@/lib/driverEquality";
 import { usePitStopFlash } from "@/hooks/usePitStopFlash";
 import { TEAM_COLORS, TEAM_LOGOS_2026 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -284,7 +286,7 @@ function SectorCell({
   );
 }
 
-export default function DriverRow({
+function DriverRow({
   driver,
   eliminationCutoff,
   isHovered,
@@ -552,3 +554,5 @@ export default function DriverRow({
     </div>
   );
 }
+
+export default memo(DriverRow, sameRowProps);

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { sameRowProps } from "@/lib/driverEquality";
 import { motion, AnimatePresence } from "framer-motion";
 import { Driver, SectorStatus } from "@/types/f1";
 import { TEAM_COLORS } from "@/lib/constants";
@@ -99,8 +100,8 @@ function DriverRowMobile({
   gapPrimary: GapPrimary;
   docked?: boolean;
   placesShown?: boolean;
-  onToggle: () => void;
-  onPin: () => void;
+  onToggle: (driverNumber: string) => void;
+  onPin: (driverNumber: string) => void;
 }) {
   const { t } = useLanguage();
   const teamColor = driver.teamColor || TEAM_COLORS[driver.team] || "#888";
@@ -147,7 +148,7 @@ function DriverRowMobile({
     >
       <button
         className="w-full flex items-center gap-0 px-2 py-1.5 text-left active:bg-zinc-800/30 transition-colors"
-        onClick={onToggle}
+        onClick={() => onToggle(driver.driverNumber)}
       >
         <span className="w-5 text-center text-xs font-bold text-zinc-400 tabular-nums flex-shrink-0">
           {driver.position}
@@ -292,7 +293,7 @@ function DriverRowMobile({
                   <div className="flex items-center gap-2">
                     <span className="text-[9px] text-zinc-600 font-mono">PIT×{driver.pitCount}</span>
                     <button
-                      onClick={(e) => { e.stopPropagation(); onPin(); }}
+                      onClick={(e) => { e.stopPropagation(); onPin(driver.driverNumber); }}
                       className={cn(
                         "p-1 rounded transition-colors",
                         isPinned
@@ -314,6 +315,8 @@ function DriverRowMobile({
     </div>
   );
 }
+
+const MemoDriverRowMobile = memo(DriverRowMobile, sameRowProps);
 
 export default function MobileTimingBoard({
   drivers,
@@ -347,13 +350,14 @@ export default function MobileTimingBoard({
 
   const hasFastestLap = (d: Driver) => d.bestLapOverallFastest === true;
 
-  const toggleExpand = (num: string) => {
+  const toggleExpand = useCallback((num: string) => {
     setExpandedDriver((prev) => (prev === num ? null : num));
-  };
+  }, []);
 
-  const togglePin = (num: string) => {
-    onDriverPin?.(pinnedDriverNumber === num ? null : num);
-  };
+  const togglePin = useCallback(
+    (num: string) => onDriverPin?.(pinnedDriverNumber === num ? null : num),
+    [onDriverPin, pinnedDriverNumber],
+  );
 
   // The pinned driver keeps its real position; a copy docks to the edge it scrolled past.
   const sortedDrivers = drivers;
@@ -499,7 +503,7 @@ export default function MobileTimingBoard({
           </div>
         ) : (
           sortedDrivers.map((d) => (
-            <DriverRowMobile
+            <MemoDriverRowMobile
               key={d.driverNumber}
               driver={d}
               eliminationCutoff={eliminationCutoff}
@@ -508,8 +512,8 @@ export default function MobileTimingBoard({
               hasFastestLap={hasFastestLap(d)}
               gapPrimary={gapPrimary}
               placesShown={placesShown}
-              onToggle={() => toggleExpand(d.driverNumber)}
-              onPin={() => togglePin(d.driverNumber)}
+              onToggle={toggleExpand}
+              onPin={togglePin}
             />
           ))
         )}
@@ -535,7 +539,7 @@ export default function MobileTimingBoard({
               );
               row?.scrollIntoView({ behavior: "smooth", block: "center" });
             }}
-            onPin={() => togglePin(pinnedDriver.driverNumber)}
+            onPin={togglePin}
           />
         </div>
       )}
