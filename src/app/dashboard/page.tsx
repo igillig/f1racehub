@@ -2,13 +2,13 @@
 
 import { useRef, useEffect, useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Map, Flag, AlertTriangle, Radio } from "lucide-react";
 import AlertStrip from "@/components/AlertStrip";
 import Image from "next/image";
 import TopBar from "@/components/TopBar";
 import TimingBoard from "@/components/TimingBoard";
 import MobileTimingBoard from "@/components/MobileTimingBoard";
 import TrackMap from "@/components/TrackMap";
+import PanelTabs, { type PanelTab } from "@/components/PanelTabs";
 import TeamRadios from "@/components/TeamRadios";
 import RaceControl from "@/components/RaceControl";
 import TrackViolations from "@/components/TrackViolations";
@@ -53,10 +53,12 @@ export default function DashboardPage() {
   // Tailwind's lg: only the board that fits is rendered; both until the browser answers.
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<
-    "map" | "control" | "violations" | "radio"
-  >("map");
+  const [activeTab, setActiveTab] = useState<PanelTab>("map");
   const [tableExpanded, setTableExpanded] = useState(false);
+  const selectTab = useCallback((tab: PanelTab) => {
+    setActiveTab(tab);
+    setTableExpanded(false);
+  }, []);
 
   const places = usePeriodicReveal(
     drivers.some((d) => d.gridPosition),
@@ -377,13 +379,6 @@ export default function DashboardPage() {
           </div>
 
           {(() => {
-            const tabs = [
-              { id: "map"        as const, label: t("tab.map"),     icon: Map,           color: "#38bdf8" },
-              { id: "control"    as const, label: t("tab.control"), icon: Flag,          color: "#facc15" },
-              { id: "violations" as const, label: t("tab.limits"),  icon: AlertTriangle, color: "#f97316" },
-              { id: "radio"      as const, label: t("tab.radio"),   icon: Radio,         color: "#a78bfa" },
-            ];
-
             return (
               <div
                 className={`${
@@ -394,37 +389,7 @@ export default function DashboardPage() {
                 style={{ minWidth: tableExpanded ? undefined : 220 }}
               >
                 <div className="border border-zinc-800 rounded-lg bg-zinc-900/50 overflow-hidden flex flex-col flex-1 min-h-0">
-                  <div className="flex shrink-0 border-b border-zinc-800 bg-zinc-950/40">
-                    {tabs.map((tab) => (
-                      <button
-                        key={tab.id}
-                        onClick={() => {
-                          setActiveTab(tab.id);
-                          if (tableExpanded) setTableExpanded(false);
-                        }}
-                        className={`relative flex items-center gap-1.5 px-3 py-2 text-xs font-semibold uppercase tracking-wider transition-colors flex-1 justify-center lg:flex-none lg:justify-start ${
-                          activeTab === tab.id ? "text-zinc-100" : "text-zinc-500 hover:text-zinc-300"
-                        }`}
-                      >
-                        <tab.icon size={13} style={{ color: tab.color }} />
-                        <span
-                          className={
-                            tableExpanded ? "inline lg:hidden" : "inline"
-                          }
-                        >
-                          {tab.label}
-                        </span>
-                        {activeTab === tab.id && (
-                          <motion.div
-                            layoutId="tab-indicator"
-                            className="absolute bottom-0 left-0 right-0 h-0.5"
-                            style={{ backgroundColor: tab.color }}
-                            transition={{ type: "spring", stiffness: 400, damping: 35 }}
-                          />
-                        )}
-                      </button>
-                    ))}
-                  </div>
+                  <PanelTabs activeTab={activeTab} compact={tableExpanded} onSelect={selectTab} />
 
                   <div className="flex-1 min-h-0 overflow-hidden">
                       {activeTab === "map" &&
